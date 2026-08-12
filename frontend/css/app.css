@@ -195,6 +195,10 @@ input:focus, select:focus, textarea:focus {
   padding: 0.4rem 0 0.4rem 0.75rem;
   margin: 0.5rem 0 1rem;
 }
+.hint.warn {
+  color: #ffc9a8;
+  border-left-color: var(--err);
+}
 .mono { font-family: var(--mono); font-size: 0.85rem; word-break: break-all; }
 .error { color: var(--err); font-size: 0.9rem; }
 .ok { color: var(--ok); font-size: 0.9rem; }

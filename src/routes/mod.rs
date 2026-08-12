@@ -30,6 +30,9 @@ pub fn api_router() -> Router<Arc<AppState>> {
         .route("/lightning/balances", get(lightning::balances))
         .route("/lightning/channels", get(lightning::channels))
         .route("/lightning/address", post(lightning::new_address))
+        .route("/lightning/wallet", get(lightning::wallet_state))
+        .route("/lightning/wallet/init", post(lightning::init_wallet))
+        .route("/lightning/wallet/unlock", post(lightning::unlock_wallet))
 }
 
 async fn health() -> axum::Json<serde_json::Value> {

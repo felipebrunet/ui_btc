@@ -232,16 +232,77 @@ async function loadSendForm() {
   fillWalletSelects();
 }
 
+function setLndSetupUi(ws) {
+  const setup = $("#lnd-wallet-setup");
+  const initForm = $("#form-lnd-init");
+  const unlockForm = $("#form-lnd-unlock");
+  const seedOnce = $("#lnd-seed-once");
+  const ops = $("#lnd-ops");
+  const channels = $("#lnd-channels-card");
+  const hint = $("#lnd-wallet-setup-hint");
+
+  // Keep seed panel if we're showing the one-time mnemonic.
+  if (seedOnce && !seedOnce.classList.contains("hidden")) {
+    show(setup, true);
+    show(initForm, false);
+    show(unlockForm, false);
+    show(ops, false);
+    show(channels, false);
+    return;
+  }
+
+  const needsInit = !!ws?.needs_init || ws?.state === "NON_EXISTING";
+  const needsUnlock = !!ws?.needs_unlock || ws?.state === "LOCKED";
+  const showSetup = needsInit || needsUnlock;
+
+  show(setup, showSetup);
+  show(initForm, needsInit);
+  show(unlockForm, needsUnlock);
+  show(ops, !showSetup);
+  show(channels, !showSetup);
+  if (hint) {
+    hint.textContent = needsInit
+      ? t("ln_init_hint")
+      : needsUnlock
+        ? t("ln_unlock_hint")
+        : "";
+  }
+}
+
 async function loadLightning() {
   $("#ln-status").textContent = t("loading");
   $("#ln-balances").textContent = t("loading");
   $("#ln-channels").textContent = t("loading");
   try {
+    const ws = await api.lnWalletState().catch((e) => ({
+      state: "UNKNOWN",
+      error: e.message || String(e),
+    }));
+    setLndSetupUi(ws);
+
+    if (ws.needs_init || ws.needs_unlock || ws.state === "NON_EXISTING" || ws.state === "LOCKED") {
+      $("#ln-status").textContent = fmtStatus(ws);
+      $("#ln-balances").textContent = "—";
+      $("#ln-channels").textContent = "—";
+      return;
+    }
+
     const [st, bal, ch] = await Promise.all([
       api.lnStatus(),
       api.lnBalances(),
       api.lnChannels().catch((e) => ({ error: e.message })),
     ]);
+    // If status reports init/unlock, show setup even if /wallet raced.
+    if (st.needs_init || st.needs_unlock) {
+      setLndSetupUi({
+        needs_init: st.needs_init,
+        needs_unlock: st.needs_unlock,
+        state: st.wallet_state || ws.state,
+      });
+      $("#ln-status").textContent = fmtStatus(st);
+      return;
+    }
+    setLndSetupUi({ needs_init: false, needs_unlock: false, state: st.wallet_state || ws.state });
     $("#ln-status").textContent = fmtStatus(st);
     $("#ln-balances").textContent = fmtStatus(bal);
     $("#ln-channels").textContent = fmtStatus(ch);
@@ -417,6 +478,78 @@ function bindUi() {
     } catch (e) {
       $("#lnd-address-out").textContent = e.message || String(e);
     }
+  });
+
+  $("#form-lnd-init")?.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const fd = new FormData(ev.target);
+    const password = String(fd.get("password") || "");
+    const password2 = String(fd.get("password2") || "");
+    setError($("#lnd-init-error"), null);
+    if (password !== password2) {
+      setError($("#lnd-init-error"), t("ln_password_mismatch"));
+      return;
+    }
+    const rawMn = String(fd.get("mnemonic") || "").trim();
+    const mnemonic = rawMn
+      ? rawMn.split(/\s+/).filter(Boolean)
+      : null;
+    const aezeed = String(fd.get("aezeed_passphrase") || "").trim();
+    const btn = ev.target.querySelector('button[type="submit"]');
+    if (btn) btn.disabled = true;
+    try {
+      const res = await api.lnWalletInit({
+        password,
+        mnemonic,
+        aezeed_passphrase: aezeed || null,
+      });
+      if (!res.ok) {
+        setError($("#lnd-init-error"), res.error || "init failed");
+        return;
+      }
+      if (res.mnemonic && res.mnemonic.length) {
+        show($("#form-lnd-init"), false);
+        show($("#form-lnd-unlock"), false);
+        show($("#lnd-seed-once"), true);
+        show($("#lnd-wallet-setup"), true);
+        show($("#lnd-ops"), false);
+        show($("#lnd-channels-card"), false);
+        $("#lnd-seed-words").textContent = res.mnemonic.join(" ");
+      } else {
+        loadLightning();
+      }
+    } catch (e) {
+      setError($("#lnd-init-error"), e);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
+
+  $("#form-lnd-unlock")?.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const fd = new FormData(ev.target);
+    setError($("#lnd-unlock-error"), null);
+    const btn = ev.target.querySelector('button[type="submit"]');
+    if (btn) btn.disabled = true;
+    try {
+      const res = await api.lnWalletUnlock({ password: String(fd.get("password") || "") });
+      if (!res.ok) {
+        setError($("#lnd-unlock-error"), res.error || "unlock failed");
+        return;
+      }
+      ev.target.reset();
+      loadLightning();
+    } catch (e) {
+      setError($("#lnd-unlock-error"), e);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
+
+  $("#btn-lnd-seed-done")?.addEventListener("click", () => {
+    $("#lnd-seed-words").textContent = "";
+    show($("#lnd-seed-once"), false);
+    loadLightning();
   });
 }
 

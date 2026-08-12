@@ -7,8 +7,9 @@ use std::sync::Arc;
 use anyhow::{anyhow, Context, Result};
 use bdk_bitcoind_rpc::bitcoincore_rpc::Client;
 use bdk_bitcoind_rpc::Emitter;
+use bdk_wallet::bitcoin::consensus::{deserialize as consensus_deserialize, encode};
 use bdk_wallet::bitcoin::psbt::Psbt;
-use bdk_wallet::bitcoin::{Address, Amount, FeeRate, Network};
+use bdk_wallet::bitcoin::{Address, Amount, FeeRate, Network, Transaction};
 use bdk_wallet::psbt::PsbtUtils;
 use bdk_wallet::rusqlite::Connection as BdkConnection;
 use bdk_wallet::signer::SignOptions;
@@ -241,21 +242,40 @@ pub fn create_psbt(
 }
 
 /// Returns (finalized, txid, raw_tx_hex).
+///
+/// Accepts several common export formats from Electrum / Sparrow / hardware tools:
+/// - PSBT as base64 (starts with `cHNidP…`)
+/// - PSBT as hex (`70736274ff…`)
+/// - Fully signed raw transaction hex (Electrum often returns this after sign)
 pub fn finalize_psbt(
     data_dir: &Path,
     wallet_id: &str,
     descriptor: &str,
     change_descriptor: Option<&str>,
     network: Network,
-    psbt_base64: &str,
+    psbt_or_tx: &str,
 ) -> Result<(bool, Option<String>, Option<String>)> {
+    let input = psbt_or_tx.trim();
+    if input.is_empty() {
+        return Err(anyhow!("empty signed payload"));
+    }
+
+    // Path A: already-final raw tx hex (what Electrum often exports after signing).
+    if let Some(tx) = try_parse_raw_tx(input) {
+        let txid = tx.compute_txid().to_string();
+        let raw_hex = encode::serialize_hex(&tx);
+        return Ok((true, Some(txid), Some(raw_hex)));
+    }
+
+    // Path B: PSBT (base64 or hex) → finalize with BDK (watch-only).
     let (wallet, _conn) =
         load_or_create_wallet(data_dir, wallet_id, descriptor, change_descriptor, network)?;
 
-    let raw = B64
-        .decode(psbt_base64.trim())
-        .context("psbt base64 decode")?;
-    let mut psbt = Psbt::deserialize(&raw).context("psbt deserialize")?;
+    let mut psbt = parse_psbt(input).with_context(|| {
+        "could not parse as PSBT (base64/hex) or raw tx hex. \
+         From Electrum: paste the signed transaction hex, or export PSBT as base64 \
+         (unsigned PSBT from ui_btc starts with cHNidP…)"
+    })?;
 
     // Watch-only: no local keys. Finalizes if the PSBT already has enough signatures.
     let _ = wallet.sign(&mut psbt, SignOptions::default());
@@ -271,6 +291,43 @@ pub fn finalize_psbt(
         .extract_tx()
         .map_err(|e| anyhow!("extract tx after finalize: {e:?}"))?;
     let txid = tx.compute_txid().to_string();
-    let raw_hex = bitcoin::consensus::encode::serialize_hex(&tx);
+    let raw_hex = encode::serialize_hex(&tx);
     Ok((true, Some(txid), Some(raw_hex)))
+}
+
+fn is_hex_string(s: &str) -> bool {
+    let s = s.strip_prefix("0x").unwrap_or(s);
+    !s.is_empty() && s.len() % 2 == 0 && s.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+fn decode_hex(s: &str) -> Result<Vec<u8>> {
+    let s = s.strip_prefix("0x").unwrap_or(s);
+    hex::decode(s).context("hex decode")
+}
+
+fn try_parse_raw_tx(input: &str) -> Option<Transaction> {
+    if !is_hex_string(input) {
+        return None;
+    }
+    let bytes = decode_hex(input).ok()?;
+    // PSBT magic "psbt\xff" — do not treat as raw tx.
+    if bytes.starts_with(b"psbt\xff") {
+        return None;
+    }
+    consensus_deserialize::<Transaction>(&bytes).ok()
+}
+
+fn parse_psbt(input: &str) -> Result<Psbt> {
+    // Hex PSBT (or mislabeled payload).
+    if is_hex_string(input) {
+        let bytes = decode_hex(input)?;
+        if let Ok(psbt) = Psbt::deserialize(&bytes) {
+            return Ok(psbt);
+        }
+    }
+    // Standard base64 PSBT.
+    let raw = B64
+        .decode(input)
+        .context("base64 decode (expected PSBT base64 or raw tx hex)")?;
+    Psbt::deserialize(&raw).context("psbt deserialize")
 }

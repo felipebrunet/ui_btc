@@ -2,10 +2,14 @@ use std::sync::Arc;
 
 use axum::extract::State;
 use axum::Json;
+use serde::Deserialize;
 use serde_json::json;
 
 use crate::auth::AuthUser;
-use crate::services::lightning::{LightningBalances, LightningStatus};
+use crate::services::lightning::{
+    InitWalletResponse, LightningBalances, LightningStatus, UnlockWalletResponse,
+    WalletStateResponse,
+};
 use crate::state::AppState;
 
 pub async fn status(
@@ -53,4 +57,45 @@ pub async fn new_address(
             "error": e,
         })),
     }
+}
+
+pub async fn wallet_state(
+    _user: AuthUser,
+    State(state): State<Arc<AppState>>,
+) -> Json<WalletStateResponse> {
+    Json(state.lightning.wallet_state().await)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct InitWalletBody {
+    pub password: String,
+    /// Optional 24-word aezeed for recovery. Omit to generate a new seed.
+    pub mnemonic: Option<Vec<String>>,
+    pub aezeed_passphrase: Option<String>,
+}
+
+pub async fn init_wallet(
+    _user: AuthUser,
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<InitWalletBody>,
+) -> Json<InitWalletResponse> {
+    Json(
+        state
+            .lightning
+            .init_wallet(body.password, body.mnemonic, body.aezeed_passphrase)
+            .await,
+    )
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UnlockWalletBody {
+    pub password: String,
+}
+
+pub async fn unlock_wallet(
+    _user: AuthUser,
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<UnlockWalletBody>,
+) -> Json<UnlockWalletResponse> {
+    Json(state.lightning.unlock_wallet(body.password).await)
 }

@@ -58,4 +58,8 @@ export const api = {
   lnBalances: () => request("/lightning/balances"),
   lnChannels: () => request("/lightning/channels"),
   lnAddress: () => request("/lightning/address", { method: "POST" }),
+  lnWalletState: () => request("/lightning/wallet"),
+  lnWalletInit: (body) => request("/lightning/wallet/init", { method: "POST", body }),
+  lnWalletUnlock: (body) =>
+    request("/lightning/wallet/unlock", { method: "POST", body }),
 };

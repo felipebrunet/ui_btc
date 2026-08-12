@@ -203,9 +203,12 @@
                 <select name="wallet_id" id="finalize-wallet-select" required></select>
               </label>
               <label>
-                <span data-i18n="signed_psbt">PSBT firmado (base64)</span>
+                <span data-i18n="signed_psbt">PSBT firmado o tx hex</span>
                 <textarea name="psbt_base64" rows="8" required data-i18n-placeholder="signed_psbt_ph"></textarea>
               </label>
+              <p class="hint" data-i18n="signed_psbt_hint">
+                Acepta PSBT base64 (cHNidP…) o la transacción firmada en hex que exporta Electrum.
+              </p>
               <label class="check">
                 <input name="broadcast" type="checkbox" checked />
                 <span data-i18n="broadcast_check">Broadcast vía bitcoind</span>
@@ -223,7 +226,54 @@
         <p class="hint" data-i18n="ln_hint">
           Wallet operativa del nodo (aezeed, caliente). No es el vault de hardware.
         </p>
-        <div class="grid two">
+
+        <article id="lnd-wallet-setup" class="card hidden">
+          <h2 data-i18n="ln_wallet_setup">Wallet LND</h2>
+          <p class="hint" id="lnd-wallet-setup-hint"></p>
+
+          <form id="form-lnd-init" class="hidden stack">
+            <label>
+              <span data-i18n="ln_wallet_password">Contraseña de la wallet LND (≥ 8)</span>
+              <input type="password" name="password" required minlength="8" autocomplete="new-password" />
+            </label>
+            <label>
+              <span data-i18n="ln_wallet_password2">Repetir contraseña</span>
+              <input type="password" name="password2" required minlength="8" autocomplete="new-password" />
+            </label>
+            <label>
+              <span data-i18n="ln_aezeed_passphrase">Passphrase aezeed (opcional)</span>
+              <input type="password" name="aezeed_passphrase" autocomplete="off" />
+            </label>
+            <details>
+              <summary data-i18n="ln_recover_seed">Recuperar con seed (24 palabras)</summary>
+              <label>
+                <span data-i18n="ln_mnemonic">Mnemonic aezeed</span>
+                <textarea name="mnemonic" rows="3" data-i18n-placeholder="ln_mnemonic_ph" placeholder="palabra1 palabra2 … (solo si recuperas)"></textarea>
+              </label>
+            </details>
+            <p id="lnd-init-error" class="error" hidden></p>
+            <button type="submit" class="btn primary" data-i18n="ln_init_submit">Crear wallet LND</button>
+          </form>
+
+          <form id="form-lnd-unlock" class="hidden stack">
+            <label>
+              <span data-i18n="ln_wallet_password">Contraseña de la wallet LND</span>
+              <input type="password" name="password" required minlength="8" autocomplete="current-password" />
+            </label>
+            <p id="lnd-unlock-error" class="error" hidden></p>
+            <button type="submit" class="btn primary" data-i18n="ln_unlock_submit">Desbloquear LND</button>
+          </form>
+
+          <div id="lnd-seed-once" class="hidden">
+            <p class="hint warn" data-i18n="ln_seed_warn">
+              Guarde este seed ahora. No se volverá a mostrar.
+            </p>
+            <pre class="status-block mono" id="lnd-seed-words"></pre>
+            <button type="button" id="btn-lnd-seed-done" class="btn primary" data-i18n="ln_seed_done">Ya lo guardé — continuar</button>
+          </div>
+        </article>
+
+        <div id="lnd-ops" class="grid two">
           <article class="card">
             <h2 data-i18n="status">Estado</h2>
             <pre class="status-block" id="ln-status" data-i18n="loading">Cargando…</pre>
@@ -236,7 +286,7 @@
             <p id="lnd-address-out" class="mono"></p>
           </article>
         </div>
-        <article class="card">
+        <article id="lnd-channels-card" class="card">
           <h2 data-i18n="channels">Canales</h2>
           <pre class="status-block" id="ln-channels" data-i18n="loading">Cargando…</pre>
         </article>
