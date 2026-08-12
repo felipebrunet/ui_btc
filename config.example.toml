@@ -1,0 +1,27 @@
+# Optional. With CLI flags you often only need auth, or even:
+#   cargo run -- --regtest --password 'secret'
+#
+# Network flags set localhost defaults for bitcoind + LND.
+# Explicit values below override those defaults when this file is loaded.
+
+[server]
+bind = "0.0.0.0"
+port = 38443
+data_dir = "./data"
+
+[auth]
+username = "admin"
+# Generate: cargo run -- hash-password 'your-secret'
+password_hash = "REPLACE_WITH_ARGON2_HASH"
+
+# Optional — omit to use CLI --regtest / --mainnet / etc. defaults
+# [bitcoind]
+# network = "regtest"          # mainnet | testnet3 | testnet4 | signet | regtest
+# url = "http://127.0.0.1:18443"
+# cookie_path = "/home/you/.bitcoin/regtest/.cookie"
+
+# [lnd]
+# rest_host = "https://127.0.0.1:8080"
+# macaroon_path = "/home/you/.lnd/data/chain/bitcoin/regtest/admin.macaroon"
+# tls_cert_path = "/home/you/.lnd/tls.cert"
+# insecure_tls = false

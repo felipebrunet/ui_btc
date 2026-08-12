@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ui_btc</title>
+  <link rel="stylesheet" href="/css/app.css" />
+</head>
+<body>
+  <div id="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="logo">ui_btc</span>
+        <span class="tag">voyager</span>
+      </div>
+      <nav id="nav" class="nav hidden">
+        <button type="button" data-route="dashboard" class="nav-btn active" data-i18n="nav_dashboard">Panel</button>
+        <button type="button" data-route="wallets" class="nav-btn" data-i18n="nav_wallets">Vaults</button>
+        <button type="button" data-route="send" class="nav-btn" data-i18n="nav_send">Enviar (PSBT)</button>
+        <button type="button" data-route="lightning" class="nav-btn" data-i18n="nav_lightning">Lightning</button>
+      </nav>
+      <div class="top-actions">
+        <div class="lang-switch" role="group" aria-label="Language">
+          <button type="button" class="lang-btn" data-lang="es" data-i18n="lang_es">ES</button>
+          <button type="button" class="lang-btn" data-lang="en" data-i18n="lang_en">EN</button>
+        </div>
+        <span id="user-label" class="muted"></span>
+        <button type="button" id="btn-logout" class="btn ghost hidden" data-i18n="logout">Salir</button>
+      </div>
+    </header>
+
+    <main id="main">
+      <section id="view-login" class="view">
+        <div class="card login-card">
+          <h1 data-i18n="login_title">Entrar</h1>
+          <p class="muted" data-i18n="login_hint">Solo LAN / Tailscale. Las claves privadas nunca entran al nodo.</p>
+          <form id="form-login">
+            <label>
+              <span data-i18n="username">Usuario</span>
+              <input name="username" autocomplete="username" required />
+            </label>
+            <label>
+              <span data-i18n="password">Contraseña</span>
+              <input name="password" type="password" autocomplete="current-password" required />
+            </label>
+            <p id="login-error" class="error" hidden></p>
+            <button type="submit" class="btn primary" data-i18n="login_submit">Iniciar sesión</button>
+          </form>
+        </div>
+      </section>
+
+      <section id="view-dashboard" class="view hidden">
+        <h1 data-i18n="dashboard_title">Panel</h1>
+        <div class="grid two">
+          <article class="card" id="card-bitcoind">
+            <h2>bitcoind</h2>
+            <pre class="status-block" id="status-bitcoin" data-i18n="loading">Cargando…</pre>
+          </article>
+          <article class="card" id="card-lnd">
+            <h2>LND <span class="badge" data-i18n="lnd_badge">hot / operativa</span></h2>
+            <pre class="status-block" id="status-lnd" data-i18n="loading">Cargando…</pre>
+          </article>
+        </div>
+        <p class="hint" data-i18n="dash_hint">
+          Los vaults (watch-only + hardware) y la wallet de LND son mundos separados.
+        </p>
+      </section>
+
+      <section id="view-wallets" class="view hidden">
+        <div class="row between">
+          <h1 data-i18n="wallets_title">Vaults on-chain</h1>
+          <div class="row mode-btns">
+            <button type="button" id="btn-show-create-xpub" class="btn mode-btn" data-mode="xpub" data-i18n="btn_singlesig">Single-sig (xpub)</button>
+            <button type="button" id="btn-show-create-wallet" class="btn mode-btn" data-mode="manual" data-i18n="btn_manual">Descriptor manual</button>
+          </div>
+        </div>
+        <p class="muted" data-i18n="wallets_intro">
+          Solo observación (watch-only). Sincroniza con bitcoind. Firma el PSBT fuera del nodo.
+        </p>
+        <p id="network-banner" class="network-banner hidden"></p>
+        <div id="wallet-list" class="stack"></div>
+
+        <article id="create-xpub-panel" class="card hidden">
+          <h2 data-i18n="xpub_title">Nuevo vault single-sig</h2>
+          <p class="hint" data-i18n="xpub_hint">
+            Solo fingerprint + xpub de cuenta. El path sigue la red de config.toml.
+          </p>
+          <form id="form-create-xpub">
+            <label>
+              <span data-i18n="name">Nombre</span>
+              <input name="name" required placeholder="Ledger" />
+            </label>
+            <label>
+              <span data-i18n="script">Script</span>
+              <select name="script_type">
+                <option value="tr" data-i18n="script_tr">Taproot tr (BIP86) — recomendado</option>
+                <option value="wpkh" data-i18n="script_wpkh">SegWit v0 wpkh (BIP84)</option>
+              </select>
+            </label>
+            <label>
+              <span data-i18n="fingerprint">Fingerprint (8 hex)</span>
+              <input name="fingerprint" required spellcheck="false" placeholder="a1b2c3d4" pattern="[0-9a-fA-F]{8}" />
+            </label>
+            <label>
+              <span data-i18n="xpub">xpub / tpub</span>
+              <textarea name="xpub" rows="3" required spellcheck="false" placeholder="xpub… / tpub…"></textarea>
+            </label>
+            <label>
+              <span data-i18n="notes_optional">Notas (opcional)</span>
+              <input name="notes" />
+            </label>
+            <p id="create-xpub-error" class="error" hidden></p>
+            <div class="row">
+              <button type="submit" class="btn primary" data-i18n="create_vault">Crear vault</button>
+              <button type="button" id="btn-cancel-create-xpub" class="btn ghost" data-i18n="cancel">Cancelar</button>
+            </div>
+          </form>
+        </article>
+
+        <article id="create-wallet-panel" class="card hidden">
+          <h2 data-i18n="manual_title">Nuevo vault (descriptor)</h2>
+          <p class="hint" data-i18n="manual_hint">
+            Una sola línea de recepción basta; el cambio se deduce si usa …/0/*.
+          </p>
+          <form id="form-create-wallet">
+            <label>
+              <span data-i18n="name">Nombre</span>
+              <input name="name" required />
+            </label>
+            <label>
+              <span data-i18n="kind">Tipo</span>
+              <select name="kind">
+                <option value="single_sig" data-i18n="kind_single">Single-sig</option>
+                <option value="multi_22" data-i18n="kind_22">Multisig 2-of-2</option>
+                <option value="multi_23" data-i18n="kind_23">Multisig 2-of-3</option>
+              </select>
+            </label>
+            <label>
+              <span data-i18n="descriptor">Descriptor de recepción</span>
+              <textarea name="descriptor" rows="3" required spellcheck="false" placeholder="tr([FPR/86h/0h/0h]xpub…/0/*)#checksum"></textarea>
+            </label>
+            <label class="check">
+              <input type="checkbox" id="toggle-change-desc" />
+              <span data-i18n="advanced_change">Mostrar descriptor de cambio (avanzado)</span>
+            </label>
+            <label id="change-desc-wrap" class="hidden">
+              <span data-i18n="change_desc">Descriptor de cambio (opcional)</span>
+              <textarea name="change_descriptor" rows="2" spellcheck="false" placeholder="…/1/*"></textarea>
+            </label>
+            <label>
+              <span data-i18n="notes_optional">Notas (opcional)</span>
+              <input name="notes" />
+            </label>
+            <p id="create-wallet-error" class="error" hidden></p>
+            <div class="row">
+              <button type="submit" class="btn primary" data-i18n="save">Guardar</button>
+              <button type="button" id="btn-cancel-create-wallet" class="btn ghost" data-i18n="cancel">Cancelar</button>
+            </div>
+          </form>
+        </article>
+      </section>
+
+      <section id="view-send" class="view hidden">
+        <h1 data-i18n="send_title">Enviar (PSBT + Ledger)</h1>
+        <p class="muted" data-i18n="send_intro">
+          1) Genere el PSBT → 2) Fírmelo fuera → 3) Pegue el firmado → broadcast.
+        </p>
+        <div class="grid two">
+          <article class="card">
+            <h2 data-i18n="create_psbt">Crear PSBT</h2>
+            <form id="form-create-psbt">
+              <label>
+                <span data-i18n="vault">Vault</span>
+                <select name="wallet_id" id="psbt-wallet-select" required></select>
+              </label>
+              <label>
+                <span data-i18n="dest_addr">Dirección destino</span>
+                <input name="address" required spellcheck="false" />
+              </label>
+              <label>
+                <span data-i18n="amount_sats">Monto (sats)</span>
+                <input name="amount_sats" type="number" min="1" required />
+              </label>
+              <label>
+                <span data-i18n="fee_rate">Fee rate (sat/vB, opcional)</span>
+                <input name="fee_rate_sat_vb" type="number" min="1" step="0.1" placeholder="auto" />
+              </label>
+              <p id="create-psbt-error" class="error" hidden></p>
+              <p id="create-psbt-info" class="ok" hidden></p>
+              <button type="submit" class="btn primary" data-i18n="generate_psbt">Generar PSBT</button>
+            </form>
+            <label class="mt">
+              <span data-i18n="psbt_out">PSBT base64</span>
+              <textarea id="psbt-out" rows="6" readonly></textarea>
+            </label>
+            <button type="button" id="btn-download-psbt" class="btn ghost" disabled data-i18n="download_psbt">Descargar .psbt</button>
+          </article>
+          <article class="card">
+            <h2 data-i18n="finalize_title">Finalizar + broadcast</h2>
+            <form id="form-finalize-psbt">
+              <label>
+                <span data-i18n="vault">Vault</span>
+                <select name="wallet_id" id="finalize-wallet-select" required></select>
+              </label>
+              <label>
+                <span data-i18n="signed_psbt">PSBT firmado (base64)</span>
+                <textarea name="psbt_base64" rows="8" required data-i18n-placeholder="signed_psbt_ph"></textarea>
+              </label>
+              <label class="check">
+                <input name="broadcast" type="checkbox" checked />
+                <span data-i18n="broadcast_check">Broadcast vía bitcoind</span>
+              </label>
+              <p id="finalize-psbt-error" class="error" hidden></p>
+              <p id="finalize-psbt-info" class="ok" hidden></p>
+              <button type="submit" class="btn primary" data-i18n="finalize">Finalizar</button>
+            </form>
+          </article>
+        </div>
+      </section>
+
+      <section id="view-lightning" class="view hidden">
+        <h1 data-i18n="ln_title">Lightning (LND)</h1>
+        <p class="hint" data-i18n="ln_hint">
+          Wallet operativa del nodo (aezeed, caliente). No es el vault de hardware.
+        </p>
+        <div class="grid two">
+          <article class="card">
+            <h2 data-i18n="status">Estado</h2>
+            <pre class="status-block" id="ln-status" data-i18n="loading">Cargando…</pre>
+            <button type="button" id="btn-refresh-ln" class="btn ghost" data-i18n="refresh">Actualizar</button>
+          </article>
+          <article class="card">
+            <h2 data-i18n="ln_balances">Balances LND</h2>
+            <pre class="status-block" id="ln-balances" data-i18n="loading">Cargando…</pre>
+            <button type="button" id="btn-lnd-address" class="btn primary" data-i18n="ln_new_addr">Nueva addr on-chain LND</button>
+            <p id="lnd-address-out" class="mono"></p>
+          </article>
+        </div>
+        <article class="card">
+          <h2 data-i18n="channels">Canales</h2>
+          <pre class="status-block" id="ln-channels" data-i18n="loading">Cargando…</pre>
+        </article>
+      </section>
+    </main>
+
+    <footer class="footer muted" data-i18n="footer">
+      ui_btc · bitcoind + LND · sin Electrs · PSBT para Ledger
+    </footer>
+  </div>
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>
