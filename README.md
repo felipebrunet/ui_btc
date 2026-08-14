@@ -22,10 +22,10 @@ Un solo binario Rust sirve la API y el frontend (HTML / CSS / JS vanilla).
         ▼
 [ ui_btc  (Axum + static UI) ]
    ├── Auth (sesión cookie + Argon2)
-   ├── Vaults metadata (SQLite) → BDK+bitcoind (próximo)
-   ├── PSBT create/finalize     → BDK + broadcast bitcoind (próximo)
-   ├── Node status              → bitcoind RPC  ✓
-   └── Lightning                → LND REST      ✓ (status/balances/channels/addr)
+   ├── Vaults metadata (SQLite) → BDK + bitcoind  ✓
+   ├── PSBT create/finalize     → BDK + broadcast  ✓
+   ├── Node status              → bitcoind RPC     ✓
+   └── Lightning                → LND REST         ✓
         │              │
         ▼              ▼
      bitcoind         LND (hot)
@@ -110,24 +110,21 @@ Instancias: `mainnet` `:38443`, `testnet3` `:38444`, `testnet4` `:38445`, `signe
 
 **Hecho:**
 
-- Servidor Axum + auth
-- UI: login, dashboard, vaults, enviar PSBT, Lightning
-- bitcoind status + **broadcast**
-- LND REST: getinfo, balances, channels, newaddress
-- **BDK watch-only** por vault (`data/bdk/{id}.sqlite`)
-  - sync bloque-a-bloque vía `bdk_bitcoind_rpc` (ideal **regtest**)
-  - balance / UTXOs / tip height
-  - nueva dirección receive
-  - crear PSBT (base64) → firmar fuera → finalize + broadcast
-  - **vista detalle**: UTXOs, historial on-chain, sync legible, QR + copiar addr
-- Asistente **single-sig**: fingerprint + xpub → descriptors `tr`/`wpkh`
+- Servidor Axum + auth; ES/EN; tema oscuro / claro
+- Panel: red, bind, RPC/REST, salud bitcoind/LND, “qué hacer ahora”
+- Vaults watch-only (BDK): xpub o descriptor, sync, receive+QR, UTXOs/historial (10 + página, columna de bloque)
+- Envío **en la ficha** (PSBT preview, descargar/copiar, subir `.psbt`/hex, finalize + txid). Sin pestaña global “Enviar”
+- Admin de vault: renombrar, notas, archivar, export metadatos (sin seeds)
+- LND: init/unlock, on-chain send + historial, wizard vault→LND
+- Lightning: invoice + QR + poll, decode/pay (`/v2/router/send`), historial in/out
+- Canales: conectar peer, abrir, pending, close / force-close, salud
+- `scripts/install-systemd.sh` (units por red, no se arrancan solos)
 
 **Siguiente (opcional):**
 
-- Flujo de envío embebido en la ficha del vault + preview fee
-- Invoices / abrir-cerrar canales en UI
 - Multisig asistido (varios xpubs)
-- Acelerar sync mainnet (filtros BIP158) si algún día se usa fuera de regtest
+- Auto-unlock LND (password en env/keyring, nunca en git)
+- Acelerar sync mainnet (filtros BIP158) si se usa fuera de regtest
 
 ## Ledger
 

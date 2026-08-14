@@ -2,9 +2,9 @@
 
 Roadmap de producto doméstico (estilo Voyager). No es un contrato de fechas: prioriza valor y no mezclar **vault frío** con **LND caliente**.
 
-Última actualización: 2026-08-13 (Fases **1.2–1.4**, **2** y **3.1** en UI).
+Última actualización: 2026-08-14 (Fases **1.1–1.4**, **2**, **3.1–3.2**; tema claro; historial LN; Panel de conexión; systemd).
 
-**Retomar aquí:** Fase **3.2** (canales open/close) o **1.5** (asistente multisig). Auto-unlock LND sigue opcional.
+**Retomar aquí:** Fase **1.5** / **5** (asistente multisig) o auto-unlock LND (opcional).
 
 ---
 
@@ -31,9 +31,11 @@ La UI debe seguir haciéndolo obvio: “esto es vault” vs “esto es LND”.
 ### Infra / app
 
 - [x] Servidor Axum + auth (cookie, Argon2)
-- [x] UI: login, dashboard, vaults, enviar PSBT, Lightning
+- [x] UI: login, dashboard, vaults, Lightning (tema oscuro / claro, ES/EN)
 - [x] `config.toml` + flags de red (`--regtest`, etc.)
 - [x] bitcoind status + broadcast raw tx
+- [x] Panel: red, IP/puertos, salud; “qué hacer ahora” (ligero)
+- [x] `scripts/install-systemd.sh` (un unit por red; no arranca solo)
 
 ### Vaults (BDK watch-only)
 
@@ -61,7 +63,11 @@ La UI debe seguir haciéndolo obvio: “esto es vault” vs “esto es LND”.
 - [x] Enviar on-chain (`sendcoins`) + confirmación hot + límites opcionales
 - [x] Historial on-chain LND
 - [x] Wizard vault → LND (addr caliente + PSBT del vault + finalize)
-- [x] Invoice + QR + poll de estado; decode + pagar bolt11 con confirmación
+- [x] Invoice + QR + poll de estado; decode + pagar bolt11 (`/v2/router/send`)
+- [x] Historial Lightning (enviados + recibidos, 10 por página)
+- [x] Historial on-chain LND paginado (10 por página)
+- [x] Canales: connect, open, pending, coop/force close, salud
+- [x] Errores LN en lenguaje humano (p. ej. canal pendiente; pubkey corto)
 
 ### Verificado en regtest (btc_clients)
 
@@ -167,7 +173,7 @@ Objetivo: cobros y pagos LN cotidianos.
 
 ## Fase 4 — Producto doméstico y robustez
 
-- [ ] Dashboard “qué hacer ahora” (LND locked, vault desfasado, canal offline, sin peers)
+- [x] Dashboard “qué hacer ahora” (LND locked, vault desfasado; ligero) + tarjeta Conexión
 - [ ] Sync vault usable fuera de regtest (filtros BIP158 / acelerar mainnet)
 - [ ] Backup/export de todos los vaults (JSON de descriptors + metadata)
 - [ ] Alertas simples (balance LND bajo, canal desbalanceado)
@@ -181,7 +187,7 @@ Objetivo: cobros y pagos LN cotidianos.
 - Integración WebUSB Ledger opcional (no reemplaza Sparrow/Electrum)
 - Múltiples perfiles de red en la misma instalación (cuidado con data_dir)
 - Notificaciones push/Telegram en LAN
-- Tema claro / accesibilidad
+- Accesibilidad (contraste, teclado) más allá del tema claro ya hecho
 - i18n: más idiomas además de ES/EN
 - Tests de integración regtest automatizados (bitcoind + LND + PSBT roundtrip)
 
@@ -218,4 +224,4 @@ Un ítem del backlog se considera hecho cuando:
 - Al completar, marcar `- [x]` y, si aplica, una línea en “Estado actual”
 - Preferir rebanadas verticales (UI + API + regtest) sobre “solo backend”
 
-*Pausa 2026-08-13. Al volver: **3.2** canales o auto-unlock LND. Verificar 1.2–3.1 en regtest con `btc_clients`.*
+*Pausa 2026-08-14. Al volver: **1.5 / 5** multisig o auto-unlock LND. Canales 3.2 y pay LN verificados en regtest (2 LND).*
