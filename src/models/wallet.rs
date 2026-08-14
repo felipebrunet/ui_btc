@@ -35,6 +35,9 @@ pub struct WalletRecord {
     /// Chain this vault was created under (`mainnet`, `regtest`, …).
     #[serde(default = "unknown_network")]
     pub network: String,
+    /// Hidden from default lists; metadata + descriptor stay on disk.
+    #[serde(default)]
+    pub archived: bool,
 }
 
 fn unknown_network() -> String {
@@ -88,12 +91,86 @@ pub struct WalletSummary {
     pub network: String,
     /// False if vault network ≠ current ui_btc network.
     pub network_match: bool,
+    #[serde(default)]
+    pub archived: bool,
 }
 
 #[derive(Debug, Serialize)]
 pub struct AddressResponse {
     pub wallet_id: Uuid,
     pub address: String,
+}
+
+/// One unspent output in a vault (watch-only).
+#[derive(Debug, Clone, Serialize)]
+pub struct UtxoInfo {
+    pub txid: String,
+    pub vout: u32,
+    pub amount_sats: u64,
+    /// Confirmation height when confirmed; `None` if unconfirmed.
+    pub confirmation_height: Option<u32>,
+    /// Confirmations relative to the vault tip (`0` = unconfirmed).
+    pub confirmations: u32,
+    pub keychain: String,
+    pub derivation_index: u32,
+    pub is_change: bool,
+}
+
+/// One on-chain transaction relevant to the vault.
+#[derive(Debug, Clone, Serialize)]
+pub struct TxInfo {
+    pub txid: String,
+    pub received_sats: u64,
+    pub sent_sats: u64,
+    /// Net effect on vault balance (received − sent), can be negative.
+    pub net_sats: i64,
+    pub fee_sats: Option<u64>,
+    pub confirmation_height: Option<u32>,
+    pub confirmations: u32,
+    pub confirmed: bool,
+}
+
+/// Full detail payload for the vault detail view.
+#[derive(Debug, Serialize)]
+pub struct VaultDetail {
+    pub summary: WalletSummary,
+    pub tip_height: Option<u32>,
+    /// bitcoind chain tip when reachable (for “al día” messaging).
+    pub chain_tip_height: Option<u64>,
+    pub utxos: Vec<UtxoInfo>,
+    pub transactions: Vec<TxInfo>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateWalletRequest {
+    #[serde(default)]
+    pub name: Option<String>,
+    /// `Some("")` clears notes.
+    #[serde(default)]
+    pub notes: Option<String>,
+    #[serde(default)]
+    pub archived: Option<bool>,
+}
+
+/// Watch-only export (descriptor + labels; never a seed).
+#[derive(Debug, Serialize)]
+pub struct VaultExport {
+    pub exported_at: DateTime<Utc>,
+    pub warning: String,
+    pub vault: VaultExportBody,
+}
+
+#[derive(Debug, Serialize)]
+pub struct VaultExportBody {
+    pub id: Uuid,
+    pub name: String,
+    pub kind: WalletKind,
+    pub network: String,
+    pub descriptor: String,
+    pub change_descriptor: Option<String>,
+    pub notes: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub archived: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -113,6 +190,14 @@ pub struct PsbtResponse {
     /// Base64 PSBT (BIP174), ready for Ledger/Sparrow/etc.
     pub psbt_base64: String,
     pub summary: String,
+    pub dest_address: String,
+    pub amount_sats: u64,
+    pub fee_sats: Option<u64>,
+    pub change_sats: Option<u64>,
+    pub input_sats: Option<u64>,
+    pub input_count: usize,
+    pub output_count: usize,
+    pub fee_rate_sat_vb: Option<f64>,
 }
 
 #[derive(Debug, Deserialize)]

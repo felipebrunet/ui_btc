@@ -2,7 +2,9 @@
 
 Roadmap de producto doméstico (estilo Voyager). No es un contrato de fechas: prioriza valor y no mezclar **vault frío** con **LND caliente**.
 
-Última actualización: 2026-08-11 (tras regtest end-to-end: vault → PSBT/Electrum → broadcast → LND on-chain + init wallet LND en UI).
+Última actualización: 2026-08-13 (Fases **1.2–1.4**, **2** y **3.1** en UI).
+
+**Retomar aquí:** Fase **3.2** (canales open/close) o **1.5** (asistente multisig). Auto-unlock LND sigue opcional.
 
 ---
 
@@ -42,12 +44,24 @@ La UI debe seguir haciéndolo obvio: “esto es vault” vs “esto es LND”.
 - [x] Nueva dirección receive
 - [x] Crear PSBT (base64) → firmar fuera → finalize + broadcast
 - [x] Finalize acepta **PSBT base64**, **PSBT hex** y **tx firmada hex** (Electrum)
+- [x] Vista de detalle por vault (UTXOs, historial, sync humano, QR receive)
+  - API: `GET /wallets/{id}/detail`, `GET /qr?text=…`
+  - UI: botón Abrir / click en nombre → ficha con tablas, sync legible, receive+QR
+- [x] Envío embebido en la ficha (preview fee/change/inputs, `.psbt`, copiar base64, estados de firma/broadcast)
+- [x] UTXOs / historial: últimas 10 + “mostrar siguientes 10” + columna de bloque
+- [x] Pestaña global “Enviar (PSBT)” retirada — el flujo vive solo en la ficha del vault (el wizard vault→LND sigue en Lightning)
+- [x] Finalize: subir archivo `.psbt` / hex, errores amables, copia de txid
+- [x] Admin ligera: renombrar, notas, archivar, export de metadatos (sin seeds)
 
 ### LND
 
 - [x] REST: getinfo, balances, channels (lectura), newaddress
 - [x] Init wallet (GenSeed + InitWallet) y unlock desde la UI
 - [x] Detección de estado `NON_EXISTING` / `LOCKED` / activo
+- [x] Enviar on-chain (`sendcoins`) + confirmación hot + límites opcionales
+- [x] Historial on-chain LND
+- [x] Wizard vault → LND (addr caliente + PSBT del vault + finalize)
+- [x] Invoice + QR + poll de estado; decode + pagar bolt11 con confirmación
 
 ### Verificado en regtest (btc_clients)
 
@@ -58,14 +72,15 @@ La UI debe seguir haciéndolo obvio: “esto es vault” vs “esto es LND”.
 
 ## Prioridad de producto (orden recomendado)
 
-| # | Tema | Por qué |
-|---|------|---------|
-| 1 | UI detalle vault | Cierra la UX de lo que ya funciona |
-| 2 | LND on-chain + wizard vault→LND | Flujo real ya probado a mano |
-| 3 | LN: invoice + pay | 80 % del uso Lightning diario |
-| 4 | Canales open/close | LN serio; más delicado |
-| 5 | Multisig xpubs | Diferenciador “familia / 2-of-3” |
-| 6 | Mainnet sync / polish doméstico | Cuando se salga de regtest |
+| # | Tema | Estado | Por qué |
+|---|------|--------|---------|
+| 1 | UI detalle vault | **hecho** (1.1) | Cierra la UX de lo que ya funciona |
+| 1b | Enviar desde ficha vault + polish PSBT | **hecho** (1.2–1.3) | Completa el loop vault en UI |
+| 2 | LND on-chain + wizard vault→LND | **hecho** (sin auto-unlock) | Flujo real ya probado a mano |
+| 3 | LN: invoice + pay | **hecho** (3.1) | 80 % del uso Lightning diario |
+| 4 | Canales open/close | **hecho** (3.2) | LN serio; más delicado |
+| 5 | Multisig xpubs | pendiente | Diferenciador “familia / 2-of-3” |
+| 6 | Mainnet sync / polish doméstico | pendiente | Cuando se salga de regtest |
 
 ---
 
@@ -75,32 +90,32 @@ Objetivo: que el vault se sienta *administrable*, no solo “API + JSON”.
 
 ### 1.1 Detalle de vault
 
-- [ ] Vista de detalle por vault (no solo lista compacta)
-- [ ] Lista de UTXOs legible (txid:vout, amount, confirmaciones)
-- [ ] Historial de transacciones on-chain (desde BDK)
-- [ ] Altura de sync / “al día con bitcoind” en lenguaje humano
-- [ ] Copiar address con un click
-- [ ] QR de recepción
+- [x] Vista de detalle por vault (no solo lista compacta)
+- [x] Lista de UTXOs legible (txid:vout, amount, confirmaciones)
+- [x] Historial de transacciones on-chain (desde BDK)
+- [x] Altura de sync / “al día con bitcoind” en lenguaje humano
+- [x] Copiar address con un click
+- [x] QR de recepción
 
 ### 1.2 Enviar desde el vault
 
-- [ ] Flujo de envío en la ficha del vault (además del panel global “Enviar”)
-- [ ] Preview: monto, fee estimada, change, total inputs
-- [ ] Descargar `.psbt` y copiar base64
-- [ ] Estados claros: “esperando firma” / “firmado pero no finalizado” / “broadcast OK + txid”
+- [x] Flujo de envío en la ficha del vault (además del panel global “Enviar”)
+- [x] Preview: monto, fee estimada, change, total inputs
+- [x] Descargar `.psbt` y copiar base64 (en ficha; descarga global ya existe)
+- [x] Estados claros: “esperando firma” / “firmado pero no finalizado” / “broadcast OK + txid”
 
 ### 1.3 Mejorar PSBT / finalize
 
-- [ ] Subir archivo `.psbt` (además de pegar)
-- [ ] Mensajes de error más amables (formato inválido, inputs gastados, red incorrecta)
-- [ ] Link o copia del txid tras broadcast
+- [x] Subir archivo `.psbt` (además de pegar)
+- [x] Mensajes de error más amables (formato inválido, inputs gastados, red incorrecta)
+- [x] Link o copia del txid tras broadcast (global y/o ficha)
 
 ### 1.4 Administración ligera de vaults
 
-- [ ] Renombrar vault
-- [ ] Editar notas
-- [ ] Archivar (ocultar sin borrar metadatos / descriptor)
-- [ ] Export de metadatos del vault (descriptor + labels; **sin** seeds)
+- [x] Renombrar vault
+- [x] Editar notas
+- [x] Archivar (ocultar sin borrar metadatos / descriptor)
+- [x] Export de metadatos del vault (descriptor + labels; **sin** seeds)
 
 ### 1.5 Multisig asistido (puede solaparse con fase 5)
 
@@ -113,13 +128,13 @@ Objetivo: que el vault se sienta *administrable*, no solo “API + JSON”.
 
 Objetivo: operar LND on-chain sin CLI, sin meterse aún en canales.
 
-- [ ] Enviar on-chain desde LND (`sendcoins`) con confirmación fuerte
-- [ ] Límites opcionales (max sat por tx / por día) — domestic safety
-- [ ] Historial on-chain LND (txs recientes)
-- [ ] Fee rate sat/vB razonable (regtest + mainnet)
+- [x] Enviar on-chain desde LND (`sendcoins`) con confirmación fuerte
+- [x] Límites opcionales (max sat por tx / por día) — `lnd.max_send_sats` / `max_daily_sats` en config
+- [x] Historial on-chain LND (txs recientes)
+- [x] Fee rate sat/vB razonable (regtest + mainnet)
 - [ ] Auto-unlock al arrancar ui_btc (**opcional**; password en env/keyring, nunca en git)
-- [ ] **Wizard vault → LND**: elegir vault → generar addr LND → PSBT pre-rellenado → firmar fuera → broadcast
-- [ ] Etiquetas en UI: “hot / operativa” vs vault “cold / watch-only” en cada acción de envío
+- [x] **Wizard vault → LND**: elegir vault → generar addr LND → PSBT pre-rellenado → firmar fuera → broadcast
+- [x] Etiquetas en UI: “hot / operativa” vs vault “cold / watch-only” en cada acción de envío
 
 ---
 
@@ -129,18 +144,18 @@ Objetivo: cobros y pagos LN cotidianos.
 
 ### 3.1 Cobrar y pagar (primero)
 
-- [ ] Crear invoice (monto, memo, expiry) + QR + copiar bolt11
-- [ ] Estado de invoice (pendiente / pagada / expirada) — poll o stream simple
-- [ ] Decode invoice (payreq) → mostrar destino, monto, fee estimate
-- [ ] Pagar invoice con confirmación
+- [x] Crear invoice (monto, memo, expiry) + QR + copiar bolt11
+- [x] Estado de invoice (pendiente / pagada / expirada) — poll o stream simple
+- [x] Decode invoice (payreq) → mostrar destino, monto, fee estimate
+- [x] Pagar invoice con confirmación
 
-### 3.2 Canales y peers (después)
+### 3.2 Canales y peers
 
-- [ ] Conectar peer (pubkey@host)
-- [ ] Abrir canal (capacity, push, fee settings básicos)
-- [ ] Listar canales con detalle útil (local/remote, active, private, commit fee)
-- [ ] Cerrar canal cooperativo (y aviso de force-close)
-- [ ] Salud LN en lenguaje humano: graph sync, canales inactivos, pending open/close
+- [x] Conectar peer (pubkey@host)
+- [x] Abrir canal (capacity, push, fee settings básicos)
+- [x] Listar canales con detalle útil (local/remote, active, private, commit fee)
+- [x] Cerrar canal cooperativo (y aviso de force-close)
+- [x] Salud LN en lenguaje humano: graph sync, canales inactivos, pending open/close
 
 ### 3.3 Más adelante (no prioritario)
 
@@ -203,4 +218,4 @@ Un ítem del backlog se considera hecho cuando:
 - Al completar, marcar `- [x]` y, si aplica, una línea en “Estado actual”
 - Preferir rebanadas verticales (UI + API + regtest) sobre “solo backend”
 
-*Seguimos mañana.*
+*Pausa 2026-08-13. Al volver: **3.2** canales o auto-unlock LND. Verificar 1.2–3.1 en regtest con `btc_clients`.*

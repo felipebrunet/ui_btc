@@ -9,8 +9,8 @@ use uuid::Uuid;
 use crate::error::{AppError, AppResult};
 use crate::models::{
     AddressResponse, CreateFromXpubRequest, CreatePsbtRequest, CreateWalletRequest,
-    FinalizePsbtRequest, FinalizePsbtResponse, PsbtResponse, WalletKind, WalletRecord,
-    WalletSummary,
+    FinalizePsbtRequest, FinalizePsbtResponse, PsbtResponse, TxInfo, UpdateWalletRequest,
+    UtxoInfo, VaultDetail, VaultExport, VaultExportBody, WalletKind, WalletRecord, WalletSummary,
 };
 use crate::network::ChainNetwork;
 use crate::services::bdk_vault::{self, VaultSnapshot};
@@ -81,6 +81,7 @@ impl WalletService {
             notes: w.notes.clone(),
             network: w.network.clone(),
             network_match,
+            archived: w.archived,
         }
     }
 
@@ -102,10 +103,10 @@ impl WalletService {
         ensure_vault_network(&w.network, self.chain())
     }
 
-    pub fn list(&self) -> AppResult<Vec<WalletSummary>> {
+    pub fn list(&self, include_archived: bool) -> AppResult<Vec<WalletSummary>> {
         let rows = self
             .store
-            .list_wallets()
+            .list_wallets(include_archived)
             .map_err(|e| AppError::Internal(e))?;
         Ok(rows
             .into_iter()
@@ -127,6 +128,88 @@ impl WalletService {
         let w = self.get(id)?;
         let snap = self.try_snapshot(&w);
         Ok(self.summary_from(&w, snap))
+    }
+
+    pub async fn get_detail(&self, id: Uuid) -> AppResult<VaultDetail> {
+        let w = self.get(id)?;
+        let snap = self.try_snapshot(&w);
+        let summary = self.summary_from(&w, snap);
+
+        let mut tip_height = summary.last_sync_height.map(|h| h as u32);
+        let mut utxos = Vec::new();
+        let mut transactions = Vec::new();
+
+        if summary.network_match {
+            match bdk_vault::list_utxos(
+                &self.data_dir,
+                &Self::id_str(id),
+                &w.descriptor,
+                w.change_descriptor.as_deref(),
+                self.network(),
+            ) {
+                Ok((tip, rows)) => {
+                    tip_height = Some(tip);
+                    utxos = rows
+                        .into_iter()
+                        .map(|r| UtxoInfo {
+                            txid: r.txid,
+                            vout: r.vout,
+                            amount_sats: r.amount_sats,
+                            confirmation_height: r.confirmation_height,
+                            confirmations: r.confirmations,
+                            keychain: r.keychain,
+                            derivation_index: r.derivation_index,
+                            is_change: r.is_change,
+                        })
+                        .collect();
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, wallet_id = %id, "list_utxos failed");
+                }
+            }
+
+            match bdk_vault::list_transactions(
+                &self.data_dir,
+                &Self::id_str(id),
+                &w.descriptor,
+                w.change_descriptor.as_deref(),
+                self.network(),
+                200,
+            ) {
+                Ok((tip, rows)) => {
+                    tip_height = Some(tip);
+                    transactions = rows
+                        .into_iter()
+                        .map(|r| TxInfo {
+                            txid: r.txid,
+                            received_sats: r.received_sats,
+                            sent_sats: r.sent_sats,
+                            net_sats: r.net_sats,
+                            fee_sats: r.fee_sats,
+                            confirmation_height: r.confirmation_height,
+                            confirmations: r.confirmations,
+                            confirmed: r.confirmed,
+                        })
+                        .collect();
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, wallet_id = %id, "list_transactions failed");
+                }
+            }
+        }
+
+        let chain_tip_height = match self.bitcoin.status().await {
+            s if s.connected => s.blocks,
+            _ => None,
+        };
+
+        Ok(VaultDetail {
+            summary,
+            tip_height,
+            chain_tip_height,
+            utxos,
+            transactions,
+        })
     }
 
     fn insert_validated(
@@ -174,6 +257,7 @@ impl WalletService {
             last_sync_height: None,
             notes,
             network: self.chain().as_str().into(),
+            archived: false,
         };
 
         // BDK: descriptors must be valid for this network.
@@ -312,6 +396,52 @@ impl WalletService {
         Ok(self.summary_from(&w, Some(snap)))
     }
 
+    pub fn update(&self, id: Uuid, req: UpdateWalletRequest) -> AppResult<WalletRecord> {
+        let _ = self.get(id)?;
+        if let Some(ref name) = req.name {
+            if name.trim().is_empty() {
+                return Err(AppError::bad_request("name is required"));
+            }
+        }
+        let notes = req.notes.as_ref().map(|n| {
+            let t = n.trim();
+            if t.is_empty() {
+                None
+            } else {
+                Some(t)
+            }
+        });
+        let name = req.name.as_deref().map(str::trim);
+        let updated = self
+            .store
+            .update_wallet(id, name, notes, req.archived)
+            .map_err(|e| AppError::Internal(e))?;
+        if !updated {
+            return Err(AppError::NotFound(format!("wallet {id}")));
+        }
+        self.get(id)
+    }
+
+    pub fn export(&self, id: Uuid) -> AppResult<VaultExport> {
+        let w = self.get(id)?;
+        Ok(VaultExport {
+            exported_at: Utc::now(),
+            warning: "Watch-only metadata only. No seeds or private keys are stored or exported."
+                .into(),
+            vault: VaultExportBody {
+                id: w.id,
+                name: w.name,
+                kind: w.kind,
+                network: w.network,
+                descriptor: w.descriptor,
+                change_descriptor: w.change_descriptor,
+                notes: w.notes,
+                created_at: w.created_at,
+                archived: w.archived,
+            },
+        })
+    }
+
     pub fn create_psbt(&self, id: Uuid, req: CreatePsbtRequest) -> AppResult<PsbtResponse> {
         let w = self.get(id)?;
         self.require_vault_net(&w)?;
@@ -323,7 +453,7 @@ impl WalletService {
         let _addr =
             require_address_for_network(req.address.trim(), self.network(), self.chain())?;
 
-        let (psbt_base64, summary) = bdk_vault::create_psbt(
+        let built = bdk_vault::create_psbt(
             &self.data_dir,
             &Self::id_str(id),
             &w.descriptor,
@@ -333,12 +463,20 @@ impl WalletService {
             req.amount_sats,
             req.fee_rate_sat_vb,
         )
-        .map_err(|e| AppError::bad_request(format!("create PSBT: {e}")))?;
+        .map_err(|e| AppError::bad_request(friendly_psbt_error(&e.to_string())))?;
 
         Ok(PsbtResponse {
             wallet_id: id,
-            psbt_base64,
-            summary: format!("{} · network={}", summary, self.chain().as_str()),
+            psbt_base64: built.psbt_base64,
+            summary: format!("{} · network={}", built.summary, self.chain().as_str()),
+            dest_address: built.dest_address,
+            amount_sats: built.amount_sats,
+            fee_sats: built.fee_sats,
+            change_sats: built.change_sats,
+            input_sats: built.input_sats,
+            input_count: built.input_count,
+            output_count: built.output_count,
+            fee_rate_sat_vb: built.fee_rate_sat_vb,
         })
     }
 
@@ -371,7 +509,7 @@ impl WalletService {
         })
         .await
         .map_err(|e| AppError::Internal(anyhow::anyhow!("finalize join: {e}")))?
-        .map_err(|e| AppError::bad_request(format!("finalize PSBT: {e}")))?;
+        .map_err(|e| AppError::bad_request(friendly_psbt_error(&e.to_string())))?;
 
         if !finalized {
             return Ok(FinalizePsbtResponse {
@@ -414,6 +552,33 @@ impl WalletService {
             message,
         })
     }
+}
+
+fn friendly_psbt_error(raw: &str) -> String {
+    let l = raw.to_lowercase();
+    if l.contains("insufficient") || l.contains("not enough") {
+        return "Insufficient funds for that amount + fee. Sync the vault or send less.".into();
+    }
+    if l.contains("address network mismatch") || l.contains("is not valid on") {
+        return "That address is not valid on this Bitcoin network.".into();
+    }
+    if l.contains("invalid address") {
+        return "Invalid Bitcoin address.".into();
+    }
+    if l.contains("invalid format") || l.contains("could not parse") || l.contains("psbt deserialize")
+    {
+        return "Invalid format. Paste a PSBT (base64 starting with cHNidP, or hex) or a signed raw tx hex from Electrum.".into();
+    }
+    if l.contains("empty signed") {
+        return "Nothing to finalize — paste a signed PSBT or Electrum tx hex.".into();
+    }
+    if l.contains("spent") || l.contains("missing") && l.contains("utxo") {
+        return "An input is already spent or unknown. Sync the vault and create a new PSBT.".into();
+    }
+    if l.contains("wrong network") || (l.contains("network") && l.contains("mismatch")) {
+        return "This PSBT or destination belongs to a different Bitcoin network.".into();
+    }
+    raw.to_string()
 }
 
 fn validate_kind_vs_descriptor(kind: WalletKind, descriptor: &str) -> AppResult<()> {

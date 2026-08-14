@@ -25,3 +25,6 @@ password_hash = "REPLACE_WITH_ARGON2_HASH"
 # macaroon_path = "/home/you/.lnd/data/chain/bitcoin/regtest/admin.macaroon"
 # tls_cert_path = "/home/you/.lnd/tls.cert"
 # insecure_tls = false
+# Optional domestic safety (LND on-chain sendcoins)
+# max_send_sats = 2000000
+# max_daily_sats = 5000000

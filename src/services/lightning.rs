@@ -80,6 +80,122 @@ pub struct UnlockWalletResponse {
     pub error: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct OnchainTx {
+    pub txid: String,
+    pub amount_sats: i64,
+    pub fee_sats: Option<u64>,
+    pub confirmations: u32,
+    pub time_stamp: u64,
+    pub label: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LnInvoice {
+    pub payment_request: String,
+    pub r_hash_hex: String,
+    pub value_sats: Option<u64>,
+    pub memo: Option<String>,
+    pub state: String,
+    pub settled: bool,
+    pub creation_date: Option<u64>,
+    pub expiry: Option<u64>,
+    pub settle_date: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DecodedPayReq {
+    pub destination: Option<String>,
+    pub payment_hash: Option<String>,
+    pub num_satoshis: Option<u64>,
+    pub description: Option<String>,
+    pub timestamp: Option<u64>,
+    pub expiry: Option<u64>,
+    pub cltv_expiry: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PayResult {
+    pub ok: bool,
+    pub payment_error: Option<String>,
+    pub payment_preimage: Option<String>,
+    pub payment_hash: Option<String>,
+    pub fee_sats: Option<u64>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct LnLimits {
+    pub max_send_sats: Option<u64>,
+    pub max_daily_sats: Option<u64>,
+    pub spent_today_sats: u64,
+    pub remaining_today_sats: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LnChannel {
+    pub channel_point: String,
+    pub remote_pubkey: String,
+    pub capacity_sats: u64,
+    pub local_sats: u64,
+    pub remote_sats: u64,
+    pub commit_fee_sats: Option<u64>,
+    pub active: bool,
+    pub private: bool,
+    pub initiator: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PendingChan {
+    pub channel_point: String,
+    pub remote_pubkey: String,
+    pub capacity_sats: u64,
+    pub local_sats: Option<u64>,
+    pub kind: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PendingChannels {
+    pub pending_open: Vec<PendingChan>,
+    pub pending_close: Vec<PendingChan>,
+    pub pending_force_close: Vec<PendingChan>,
+    pub waiting_close: Vec<PendingChan>,
+    pub limbo_sats: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LnPeer {
+    pub pubkey: String,
+    pub address: String,
+    pub inbound: bool,
+    pub sat_sent: u64,
+    pub sat_recv: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct OpenChannelResult {
+    pub channel_point: String,
+    pub funding_txid: String,
+    pub output_index: u32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LnHistoryRow {
+    pub direction: String,
+    pub amount_sats: i64,
+    pub fee_sats: Option<u64>,
+    pub status: String,
+    pub memo: Option<String>,
+    pub payment_hash: String,
+    pub time: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CloseChannelResult {
+    pub ok: bool,
+    pub closing_txid: Option<String>,
+    pub message: String,
+}
+
 impl LightningService {
     pub fn from_config(cfg: &Config) -> Self {
         Self {
@@ -115,6 +231,41 @@ impl LightningService {
         body: Option<&Value>,
         with_macaroon: bool,
     ) -> Result<Value, String> {
+        self.rest_request_timeout(method, path, body, with_macaroon, 30)
+    }
+
+    fn rest_get(&self, path: &str) -> Result<Value, String> {
+        self.rest_request("GET", path, None, true)
+    }
+
+    fn rest_get_no_mac(&self, path: &str) -> Result<Value, String> {
+        self.rest_request("GET", path, None, false)
+    }
+
+    fn rest_post(&self, path: &str, body: &Value) -> Result<Value, String> {
+        self.rest_request("POST", path, Some(body), true)
+    }
+
+    fn rest_post_timeout(&self, path: &str, body: &Value, timeout_secs: u64) -> Result<Value, String> {
+        self.rest_request_timeout("POST", path, Some(body), true, timeout_secs)
+    }
+
+    fn rest_post_no_mac(&self, path: &str, body: &Value) -> Result<Value, String> {
+        self.rest_request("POST", path, Some(body), false)
+    }
+
+    fn rest_delete_timeout(&self, path: &str, timeout_secs: u64) -> Result<Value, String> {
+        self.rest_request_timeout("DELETE", path, None, true, timeout_secs)
+    }
+
+    fn rest_request_timeout(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&Value>,
+        with_macaroon: bool,
+        timeout_secs: u64,
+    ) -> Result<Value, String> {
         let url = format!(
             "{}/{}",
             self.rest_host.trim_end_matches('/'),
@@ -123,7 +274,7 @@ impl LightningService {
         let mut cmd = Command::new("curl");
         cmd.arg("-sS")
             .arg("--max-time")
-            .arg("30")
+            .arg(timeout_secs.to_string())
             .arg("-X")
             .arg(method)
             .arg("-H")
@@ -149,24 +300,11 @@ impl LightningService {
         if raw.trim().is_empty() {
             return Ok(json!({}));
         }
-        let v: Value = serde_json::from_str(&raw)
-            .map_err(|e| format!("lnd JSON parse: {e}; body={raw}"))?;
+        let v = parse_json_last(&raw)?;
         if let Some(msg) = lnd_error_message(&v) {
             return Err(msg);
         }
         Ok(v)
-    }
-
-    fn rest_get(&self, path: &str) -> Result<Value, String> {
-        self.rest_request("GET", path, None, true)
-    }
-
-    fn rest_get_no_mac(&self, path: &str) -> Result<Value, String> {
-        self.rest_request("GET", path, None, false)
-    }
-
-    fn rest_post_no_mac(&self, path: &str, body: &Value) -> Result<Value, String> {
-        self.rest_request("POST", path, Some(body), false)
     }
 
     /// Query LND wallet state (no macaroon).
@@ -420,11 +558,159 @@ impl LightningService {
         }
     }
 
-    pub async fn list_channels(&self) -> Result<Value, String> {
+    pub async fn list_channels(&self) -> Result<Vec<LnChannel>, String> {
         let svc = self.clone();
-        tokio::task::spawn_blocking(move || svc.rest_get("v1/channels"))
-            .await
-            .map_err(|e| e.to_string())?
+        tokio::task::spawn_blocking(move || {
+            let v = svc.rest_get("v1/channels")?;
+            let arr = v
+                .get("channels")
+                .and_then(|a| a.as_array())
+                .cloned()
+                .unwrap_or_default();
+            Ok(arr.iter().map(parse_channel).collect())
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+
+    pub async fn pending_channels(&self) -> Result<PendingChannels, String> {
+        let svc = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let v = svc.rest_get("v1/channels/pending")?;
+            Ok(parse_pending(&v))
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+
+    pub async fn list_peers(&self) -> Result<Vec<LnPeer>, String> {
+        let svc = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let v = svc.rest_get("v1/peers")?;
+            let arr = v
+                .get("peers")
+                .and_then(|a| a.as_array())
+                .cloned()
+                .unwrap_or_default();
+            Ok(arr.iter().map(parse_peer_obj).collect())
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+
+    pub async fn connect_peer(&self, pubkey: String, host: String) -> Result<(), String> {
+        let svc = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let pk = pubkey.trim();
+            let host = host.trim();
+            if pk.is_empty() || host.is_empty() {
+                return Err("peer pubkey and host are required (pubkey@host)".into());
+            }
+            let body = json!({
+                "addr": { "pubkey": pk, "host": host },
+                "perm": true,
+                "timeout": "30",
+            });
+            match svc.rest_post("v1/peers", &body) {
+                Ok(_) => Ok(()),
+                Err(e) if e.to_lowercase().contains("already connected") => Ok(()),
+                Err(e) => Err(e),
+            }
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+
+    pub async fn open_channel(
+        &self,
+        node_pubkey: String,
+        local_sats: u64,
+        push_sats: u64,
+        sat_per_vbyte: Option<u64>,
+        private: bool,
+    ) -> Result<OpenChannelResult, String> {
+        let svc = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let pk = node_pubkey.trim();
+            if pk.is_empty() {
+                return Err("peer pubkey is required".into());
+            }
+            if local_sats == 0 {
+                return Err("channel capacity must be greater than 0".into());
+            }
+            let pk_b64 = hex_to_b64(pk).ok_or_else(|| "invalid peer pubkey (need 66 hex chars)".to_string())?;
+            let mut body = json!({
+                "node_pubkey": pk_b64,
+                "node_pubkey_string": pk,
+                "local_funding_amount": local_sats.to_string(),
+                "push_sat": push_sats.to_string(),
+                "private": private,
+            });
+            if let Some(rate) = sat_per_vbyte {
+                if rate > 0 {
+                    body["sat_per_vbyte"] = json!(rate.to_string());
+                }
+            }
+            let v = svc.rest_post_timeout("v1/channels", &body, 90)?;
+            let funding = funding_txid_from_lnd(&v).ok_or_else(|| {
+                format!("open channel: missing funding txid: {v}")
+            })?;
+            let idx = json_u64(&v, "output_index").unwrap_or(0) as u32;
+            Ok(OpenChannelResult {
+                channel_point: format!("{funding}:{idx}"),
+                funding_txid: funding,
+                output_index: idx,
+            })
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+
+    pub async fn close_channel(
+        &self,
+        channel_point: String,
+        force: bool,
+        sat_per_vbyte: Option<u64>,
+    ) -> Result<CloseChannelResult, String> {
+        let svc = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let (txid, idx) = split_chan_point(&channel_point)
+                .ok_or_else(|| "channel_point must be txid:index".to_string())?;
+            let mut path = format!(
+                "v1/channels/{}/{}?no_wait=true",
+                url_encode(&txid),
+                idx
+            );
+            if force {
+                path.push_str("&force=true");
+            }
+            if let Some(rate) = sat_per_vbyte {
+                if rate > 0 {
+                    path.push_str(&format!("&sat_per_vbyte={rate}"));
+                }
+            }
+            let v = svc.rest_delete_timeout(&path, 60)?;
+            let closing = v
+                .get("close_pending")
+                .and_then(|p| bytes_field_hex(p, "txid"))
+                .or_else(|| {
+                    v.get("chan_close")
+                        .and_then(|c| bytes_field_hex(c, "closing_txid"))
+                });
+            Ok(CloseChannelResult {
+                ok: true,
+                closing_txid: closing.clone(),
+                message: if force {
+                    "Force-close broadcast. Funds are time-locked before they can be spent.".into()
+                } else if let Some(tx) = closing {
+                    format!("Cooperative close pending: {tx}")
+                } else {
+                    "Close initiated. Watch pending channels for the closing tx.".into()
+                },
+            })
+        })
+        .await
+        .map_err(|e| e.to_string())?
     }
 
     pub async fn new_address(&self) -> Result<String, String> {
@@ -435,6 +721,268 @@ impl LightningService {
                 .and_then(|a| a.as_str())
                 .map(|s| s.to_string())
                 .ok_or_else(|| "lnd newaddress: missing address field".into())
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+
+    /// On-chain send from the hot LND wallet (`SendCoins`).
+    pub async fn send_coins(
+        &self,
+        addr: String,
+        amount_sats: u64,
+        sat_per_vbyte: Option<u64>,
+    ) -> Result<String, String> {
+        let svc = self.clone();
+        tokio::task::spawn_blocking(move || {
+            if addr.trim().is_empty() {
+                return Err("destination address is required".into());
+            }
+            if amount_sats == 0 {
+                return Err("amount_sats must be greater than 0".into());
+            }
+            let mut body = json!({
+                "addr": addr.trim(),
+                "amount": amount_sats.to_string(),
+            });
+            if let Some(rate) = sat_per_vbyte {
+                if rate > 0 {
+                    body["sat_per_vbyte"] = json!(rate.to_string());
+                }
+            }
+            let v = svc.rest_post("v1/transactions", &body)?;
+            v.get("txid")
+                .and_then(|x| x.as_str())
+                .map(|s| s.to_string())
+                .ok_or_else(|| format!("lnd sendcoins: missing txid: {v}"))
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+
+    pub async fn list_onchain_txs(&self) -> Result<Vec<OnchainTx>, String> {
+        let svc = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let v = svc.rest_get("v1/transactions")?;
+            let arr = v
+                .get("transactions")
+                .and_then(|a| a.as_array())
+                .cloned()
+                .unwrap_or_default();
+            let mut rows: Vec<OnchainTx> = arr.iter().map(parse_onchain_tx).collect();
+            rows.sort_by(|a, b| b.time_stamp.cmp(&a.time_stamp));
+            if rows.len() > 40 {
+                rows.truncate(40);
+            }
+            Ok(rows)
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+
+    pub async fn add_invoice(
+        &self,
+        value_sats: u64,
+        memo: Option<String>,
+        expiry_secs: Option<u64>,
+    ) -> Result<LnInvoice, String> {
+        let svc = self.clone();
+        tokio::task::spawn_blocking(move || {
+            if value_sats == 0 {
+                return Err("invoice amount must be greater than 0".into());
+            }
+            let mut body = json!({
+                "value": value_sats.to_string(),
+                "expiry": expiry_secs.unwrap_or(3600).to_string(),
+            });
+            if let Some(m) = memo {
+                if !m.trim().is_empty() {
+                    body["memo"] = json!(m.trim());
+                }
+            }
+            let v = svc.rest_post("v1/invoices", &body)?;
+            Ok(parse_invoice(&v))
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+
+    pub async fn lookup_invoice(&self, r_hash: String) -> Result<LnInvoice, String> {
+        let svc = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let key = normalize_r_hash(&r_hash)
+                .ok_or_else(|| "invalid invoice hash (need hex or base64)".to_string())?;
+            let v = svc.rest_get(&format!("v1/invoice/{key}"))?;
+            Ok(parse_invoice(&v))
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+
+    pub async fn list_invoices(&self) -> Result<Vec<LnInvoice>, String> {
+        let svc = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let v = svc.rest_get("v1/invoices?reversed=true&num_max_invoices=50")?;
+            let arr = v
+                .get("invoices")
+                .and_then(|a| a.as_array())
+                .cloned()
+                .unwrap_or_default();
+            Ok(arr.iter().map(parse_invoice).collect())
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+
+    pub async fn payment_history(&self) -> Result<Vec<LnHistoryRow>, String> {
+        let svc = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let inv = svc.rest_get("v1/invoices?reversed=true&num_max_invoices=50")?;
+            let pays = svc.rest_get("v1/payments?reversed=true&max_payments=50")?;
+            let mut rows: Vec<LnHistoryRow> = Vec::new();
+            if let Some(arr) = inv.get("invoices").and_then(|a| a.as_array()) {
+                for v in arr {
+                    let inv = parse_invoice(v);
+                    let status = if inv.settled {
+                        "SETTLED".into()
+                    } else {
+                        inv.state.clone()
+                    };
+                    rows.push(LnHistoryRow {
+                        direction: "in".into(),
+                        amount_sats: inv.value_sats.unwrap_or(0) as i64,
+                        fee_sats: None,
+                        status,
+                        memo: inv.memo,
+                        payment_hash: inv.r_hash_hex,
+                        time: inv.settle_date.filter(|t| *t > 0).or(inv.creation_date).unwrap_or(0),
+                    });
+                }
+            }
+            if let Some(arr) = pays.get("payments").and_then(|a| a.as_array()) {
+                for v in arr {
+                    let amt = json_u64(v, "value_sat")
+                        .or_else(|| json_u64(v, "value"))
+                        .unwrap_or(0);
+                    rows.push(LnHistoryRow {
+                        direction: "out".into(),
+                        amount_sats: amt as i64,
+                        fee_sats: json_u64(v, "fee_sat").or_else(|| json_u64(v, "fee")),
+                        status: v
+                            .get("status")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                        memo: None,
+                        payment_hash: v
+                            .get("payment_hash")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                        time: json_u64(v, "creation_date").unwrap_or(0),
+                    });
+                }
+            }
+            rows.sort_by(|a, b| b.time.cmp(&a.time));
+            if rows.len() > 80 {
+                rows.truncate(80);
+            }
+            Ok(rows)
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+
+    pub async fn decode_payreq(&self, pay_req: String) -> Result<DecodedPayReq, String> {
+        let svc = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let raw = pay_req.trim();
+            if raw.is_empty() {
+                return Err("payment request is empty".into());
+            }
+            let path = format!("v1/payreq/{}", url_encode(raw));
+            let v = svc.rest_get(&path)?;
+            Ok(DecodedPayReq {
+                destination: v
+                    .get("destination")
+                    .and_then(|x| x.as_str())
+                    .map(str::to_string),
+                payment_hash: v
+                    .get("payment_hash")
+                    .and_then(|x| x.as_str())
+                    .map(str::to_string),
+                num_satoshis: json_u64(&v, "num_satoshis"),
+                description: v
+                    .get("description")
+                    .and_then(|x| x.as_str())
+                    .map(str::to_string),
+                timestamp: json_u64(&v, "timestamp"),
+                expiry: json_u64(&v, "expiry"),
+                cltv_expiry: json_u64(&v, "cltv_expiry"),
+            })
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+
+    pub async fn pay_invoice(
+        &self,
+        pay_req: String,
+        fee_limit_sats: Option<u64>,
+    ) -> Result<PayResult, String> {
+        let svc = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let raw = pay_req.trim();
+            if raw.is_empty() {
+                return Err("payment request is empty".into());
+            }
+            // LND 0.21+: SendPaymentSync REST (`/v1/channels/transactions`) returns
+            // gRPC Not Found. Use Router SendPaymentV2 instead.
+            let mut body = json!({
+                "payment_request": raw,
+                "timeout_seconds": 60,
+                "no_inflight_updates": true,
+            });
+            if let Some(fee) = fee_limit_sats {
+                body["fee_limit_sat"] = json!(fee.to_string());
+            }
+            let raw_json = svc.rest_post_timeout("v2/router/send", &body, 90)?;
+            let v = raw_json.get("result").cloned().unwrap_or(raw_json);
+            let status = v
+                .get("status")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .to_string();
+            let fail = v
+                .get("failure_reason")
+                .and_then(|x| x.as_str())
+                .filter(|s| *s != "FAILURE_REASON_NONE" && !s.is_empty())
+                .map(str::to_string);
+            if status == "FAILED" || fail.is_some() {
+                return Ok(PayResult {
+                    ok: false,
+                    payment_error: Some(fail.unwrap_or_else(|| status)),
+                    payment_preimage: None,
+                    payment_hash: bytes_field_hex(&v, "payment_hash"),
+                    fee_sats: None,
+                });
+            }
+            if status == "IN_FLIGHT" {
+                return Ok(PayResult {
+                    ok: false,
+                    payment_error: Some("payment still in flight".into()),
+                    payment_preimage: None,
+                    payment_hash: bytes_field_hex(&v, "payment_hash"),
+                    fee_sats: None,
+                });
+            }
+            Ok(PayResult {
+                ok: true,
+                payment_error: None,
+                payment_preimage: bytes_field_hex(&v, "payment_preimage"),
+                payment_hash: bytes_field_hex(&v, "payment_hash"),
+                fee_sats: json_u64(&v, "fee_sat"),
+            })
         })
         .await
         .map_err(|e| e.to_string())?
@@ -524,6 +1072,310 @@ fn empty_balances(e: String) -> LightningBalances {
         pending_open_sats: None,
         error: Some(e),
     }
+}
+
+fn parse_json_last(raw: &str) -> Result<Value, String> {
+    parse_json_objects(raw)
+        .into_iter()
+        .next_back()
+        .ok_or_else(|| format!("lnd JSON parse; body={raw}"))
+}
+
+fn parse_json_objects(raw: &str) -> Vec<Value> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return vec![json!({})];
+    }
+    if let Ok(v) = serde_json::from_str::<Value>(raw) {
+        return vec![v];
+    }
+    let mut out = Vec::new();
+    let bytes = raw.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] != b'{' {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        let mut depth = 0i32;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'{' => depth += 1,
+                b'}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        if let Ok(v) = serde_json::from_str::<Value>(&raw[start..=i]) {
+                            out.push(v);
+                        }
+                        i += 1;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+    }
+    out
+}
+
+fn parse_channel(v: &Value) -> LnChannel {
+    LnChannel {
+        channel_point: v
+            .get("channel_point")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string(),
+        remote_pubkey: v
+            .get("remote_pubkey")
+            .or_else(|| v.get("remote_node_pub"))
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string(),
+        capacity_sats: json_u64(v, "capacity").unwrap_or(0),
+        local_sats: json_u64(v, "local_balance").unwrap_or(0),
+        remote_sats: json_u64(v, "remote_balance").unwrap_or(0),
+        commit_fee_sats: json_u64(v, "commit_fee"),
+        active: v.get("active").and_then(|x| x.as_bool()).unwrap_or(false),
+        private: v.get("private").and_then(|x| x.as_bool()).unwrap_or(false),
+        initiator: v.get("initiator").and_then(|x| x.as_bool()).unwrap_or(false),
+    }
+}
+
+fn pending_from_wrapper(item: &Value, kind: &str) -> PendingChan {
+    let ch = item.get("channel").unwrap_or(item);
+    PendingChan {
+        channel_point: ch
+            .get("channel_point")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string(),
+        remote_pubkey: ch
+            .get("remote_node_pub")
+            .or_else(|| ch.get("remote_pubkey"))
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string(),
+        capacity_sats: json_u64(ch, "capacity").unwrap_or(0),
+        local_sats: json_u64(ch, "local_balance").or_else(|| json_u64(item, "commit_size")),
+        kind: kind.into(),
+    }
+}
+
+fn parse_pending(v: &Value) -> PendingChannels {
+    let take = |key: &str, kind: &str| -> Vec<PendingChan> {
+        v.get(key)
+            .and_then(|a| a.as_array())
+            .map(|arr| arr.iter().map(|i| pending_from_wrapper(i, kind)).collect())
+            .unwrap_or_default()
+    };
+    PendingChannels {
+        pending_open: take("pending_open_channels", "pending_open"),
+        pending_close: take("pending_closing_channels", "pending_close"),
+        pending_force_close: take("pending_force_closing_channels", "force_close"),
+        waiting_close: take("waiting_close_channels", "waiting_close"),
+        limbo_sats: json_u64(v, "total_limbo_balance").unwrap_or(0),
+    }
+}
+
+fn parse_peer_obj(v: &Value) -> LnPeer {
+    LnPeer {
+        pubkey: v
+            .get("pub_key")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string(),
+        address: v
+            .get("address")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string(),
+        inbound: v.get("inbound").and_then(|x| x.as_bool()).unwrap_or(false),
+        sat_sent: json_u64(v, "sat_sent").unwrap_or(0),
+        sat_recv: json_u64(v, "sat_recv").unwrap_or(0),
+    }
+}
+
+/// LND REST often returns only `funding_txid_bytes` (base64 of the internal
+/// hash). Display txid is that 32-byte hash reversed, hex-encoded — same as
+/// `funding_txid_str` when present.
+fn funding_txid_from_lnd(v: &Value) -> Option<String> {
+    if let Some(s) = v.get("funding_txid_str").and_then(|x| x.as_str()) {
+        if !s.is_empty() {
+            return Some(s.to_string());
+        }
+    }
+    let raw = v.get("funding_txid_bytes")?.as_str()?;
+    if raw.is_empty() {
+        return None;
+    }
+    if is_hex(raw) && raw.len() == 64 {
+        return Some(raw.to_lowercase());
+    }
+    let mut bytes = decode_b64_bytes(raw)?;
+    if bytes.len() != 32 {
+        return None;
+    }
+    bytes.reverse();
+    Some(hex::encode(bytes))
+}
+
+fn decode_b64_bytes(s: &str) -> Option<Vec<u8>> {
+    let engine = base64::engine::general_purpose::STANDARD;
+    let url = base64::engine::general_purpose::URL_SAFE;
+    let url_np = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    let std_np = base64::engine::general_purpose::STANDARD_NO_PAD;
+    engine
+        .decode(s)
+        .or_else(|_| url.decode(s))
+        .or_else(|_| url_np.decode(s))
+        .or_else(|_| std_np.decode(s))
+        .ok()
+}
+
+fn hex_to_b64(hex_str: &str) -> Option<String> {
+    let s = hex_str.trim();
+    if !is_hex(s) {
+        return None;
+    }
+    let bytes = hex::decode(s).ok()?;
+    Some(base64::engine::general_purpose::STANDARD.encode(bytes))
+}
+
+fn split_chan_point(cp: &str) -> Option<(String, u32)> {
+    let (txid, idx) = cp.trim().split_once(':')?;
+    if txid.is_empty() {
+        return None;
+    }
+    Some((txid.to_string(), idx.parse().ok()?))
+}
+
+fn parse_onchain_tx(v: &Value) -> OnchainTx {
+    let amount = json_i64(v, "amount").unwrap_or(0);
+    OnchainTx {
+        txid: v
+            .get("tx_hash")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string(),
+        amount_sats: amount,
+        fee_sats: json_u64(v, "total_fees"),
+        confirmations: json_u64(v, "num_confirmations").unwrap_or(0) as u32,
+        time_stamp: json_u64(v, "time_stamp").unwrap_or(0),
+        label: v
+            .get("label")
+            .and_then(|x| x.as_str())
+            .filter(|s| !s.is_empty())
+            .map(str::to_string),
+    }
+}
+
+fn parse_invoice(v: &Value) -> LnInvoice {
+    let r_hash_hex = bytes_field_hex(v, "r_hash").unwrap_or_default();
+    let settled = v.get("settled").and_then(|x| x.as_bool()).unwrap_or(false);
+    let state = v
+        .get("state")
+        .and_then(|x| x.as_str())
+        .map(str::to_string)
+        .unwrap_or_else(|| {
+            if settled {
+                "SETTLED".into()
+            } else {
+                "OPEN".into()
+            }
+        });
+    LnInvoice {
+        payment_request: v
+            .get("payment_request")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string(),
+        r_hash_hex,
+        value_sats: json_u64(v, "value").or_else(|| {
+            json_u64(v, "value_msat").map(|msat| msat / 1000)
+        }),
+        memo: v
+            .get("memo")
+            .and_then(|x| x.as_str())
+            .filter(|s| !s.is_empty())
+            .map(str::to_string),
+        state,
+        settled,
+        creation_date: json_u64(v, "creation_date"),
+        expiry: json_u64(v, "expiry"),
+        settle_date: json_u64(v, "settle_date"),
+    }
+}
+
+fn bytes_field_hex(v: &Value, key: &str) -> Option<String> {
+    let field = v.get(key)?;
+    if let Some(s) = field.as_str() {
+        if s.is_empty() {
+            return None;
+        }
+        if is_hex(s) {
+            return Some(s.to_lowercase());
+        }
+        return decode_b64_hex(s);
+    }
+    None
+}
+
+fn decode_b64_hex(s: &str) -> Option<String> {
+    let engine = base64::engine::general_purpose::STANDARD;
+    let url = base64::engine::general_purpose::URL_SAFE;
+    let url_np = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    let std_np = base64::engine::general_purpose::STANDARD_NO_PAD;
+    let bytes = engine
+        .decode(s)
+        .or_else(|_| url.decode(s))
+        .or_else(|_| url_np.decode(s))
+        .or_else(|_| std_np.decode(s))
+        .ok()?;
+    Some(hex::encode(bytes))
+}
+
+fn normalize_r_hash(raw: &str) -> Option<String> {
+    let s = raw.trim();
+    if s.is_empty() {
+        return None;
+    }
+    if is_hex(s) {
+        return Some(s.to_lowercase());
+    }
+    decode_b64_hex(s)
+}
+
+fn is_hex(s: &str) -> bool {
+    !s.is_empty() && s.len() % 2 == 0 && s.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+fn url_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char);
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+fn json_i64(v: &Value, key: &str) -> Option<i64> {
+    let field = v.get(key)?;
+    if let Some(n) = field.as_i64() {
+        return Some(n);
+    }
+    if let Some(n) = field.as_u64() {
+        return Some(n as i64);
+    }
+    if let Some(s) = field.as_str() {
+        return s.parse().ok();
+    }
+    None
 }
 
 fn json_u64(v: &Value, key: &str) -> Option<u64> {

@@ -68,6 +68,12 @@ pub struct LndConfig {
     pub tls_cert_path: Option<PathBuf>,
     #[serde(default)]
     pub insecure_tls: bool,
+    /// Optional domestic cap per LND on-chain send (sats).
+    #[serde(default)]
+    pub max_send_sats: Option<u64>,
+    /// Optional domestic cap for LND on-chain sends per UTC day (sats).
+    #[serde(default)]
+    pub max_daily_sats: Option<u64>,
 }
 
 /// Optional overrides from CLI (ports/paths). Empty = use network defaults.
@@ -215,6 +221,8 @@ impl Config {
             insecure_tls: cli
                 .lnd_insecure_tls
                 .unwrap_or_else(|| file_lnd.as_ref().map(|l| l.insecure_tls).unwrap_or(false)),
+            max_send_sats: file_lnd.as_ref().and_then(|l| l.max_send_sats),
+            max_daily_sats: file_lnd.as_ref().and_then(|l| l.max_daily_sats),
         };
 
         let cfg = Config {

@@ -93,10 +93,12 @@ También puedes usar `config.toml` (ver `config.example.toml`); el flag de red m
   - balance / UTXOs / tip height
   - nueva dirección receive
   - crear PSBT (base64) → firmar fuera → finalize + broadcast
+  - **vista detalle**: UTXOs, historial on-chain, sync legible, QR + copiar addr
 - Asistente **single-sig**: fingerprint + xpub → descriptors `tr`/`wpkh`
 
 **Siguiente (opcional):**
 
+- Flujo de envío embebido en la ficha del vault + preview fee
 - Invoices / abrir-cerrar canales en UI
 - Multisig asistido (varios xpubs)
 - Acelerar sync mainnet (filtros BIP158) si algún día se usa fuera de regtest

@@ -28,7 +28,7 @@ pub fn require_address_for_network(
     chain: ChainNetwork,
 ) -> AppResult<Address> {
     let unchecked: Address<NetworkUnchecked> = Address::from_str(addr.trim())
-        .map_err(|e| AppError::bad_request(format!("invalid address: {e}")))?;
+        .map_err(|_| AppError::bad_request("Invalid Bitcoin address."))?;
 
     match unchecked.require_network(network) {
         Ok(a) => Ok(a),

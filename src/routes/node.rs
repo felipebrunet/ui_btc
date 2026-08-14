@@ -16,6 +16,8 @@ pub struct NodeStatusResponse {
     pub configured_network_name: String,
     pub bitcoind_rpc: String,
     pub lnd_rest: String,
+    /// Where this ui_btc process is listening (bind:port).
+    pub listen: String,
     pub bitcoin: BitcoinStatus,
     pub lightning: LightningStatus,
 }
@@ -30,6 +32,7 @@ pub async fn status(
         configured_network_name: state.config.chain.display_name().into(),
         bitcoind_rpc: state.config.bitcoind_rpc_url(),
         lnd_rest: state.config.lnd_rest_host(),
+        listen: state.config.listen_addr(),
         bitcoin,
         lightning,
     })

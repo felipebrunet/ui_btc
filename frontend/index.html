@@ -16,7 +16,6 @@
       <nav id="nav" class="nav hidden">
         <button type="button" data-route="dashboard" class="nav-btn active" data-i18n="nav_dashboard">Panel</button>
         <button type="button" data-route="wallets" class="nav-btn" data-i18n="nav_wallets">Vaults</button>
-        <button type="button" data-route="send" class="nav-btn" data-i18n="nav_send">Enviar (PSBT)</button>
         <button type="button" data-route="lightning" class="nav-btn" data-i18n="nav_lightning">Lightning</button>
       </nav>
       <div class="top-actions">
@@ -24,6 +23,7 @@
           <button type="button" class="lang-btn" data-lang="es" data-i18n="lang_es">ES</button>
           <button type="button" class="lang-btn" data-lang="en" data-i18n="lang_en">EN</button>
         </div>
+        <button type="button" id="btn-theme" class="theme-btn" data-i18n="theme_light">Claro</button>
         <span id="user-label" class="muted"></span>
         <button type="button" id="btn-logout" class="btn ghost hidden" data-i18n="logout">Salir</button>
       </div>
@@ -51,16 +51,26 @@
 
       <section id="view-dashboard" class="view hidden">
         <h1 data-i18n="dashboard_title">Panel</h1>
+        <article class="card" id="card-connection">
+          <h2 data-i18n="dash_connection">Conexión</h2>
+          <div id="dash-connection" class="stat-grid" data-i18n="loading">Cargando…</div>
+        </article>
         <div class="grid two">
           <article class="card" id="card-bitcoind">
             <h2>bitcoind</h2>
-            <pre class="status-block" id="status-bitcoin" data-i18n="loading">Cargando…</pre>
+            <div id="dash-bitcoin" class="stat-grid" data-i18n="loading">Cargando…</div>
           </article>
           <article class="card" id="card-lnd">
-            <h2>LND <span class="badge" data-i18n="lnd_badge">hot / operativa</span></h2>
-            <pre class="status-block" id="status-lnd" data-i18n="loading">Cargando…</pre>
+            <h2>LND <span class="badge badge-hot" data-i18n="lnd_badge">hot / operativa</span></h2>
+            <div id="dash-lnd" class="stat-grid" data-i18n="loading">Cargando…</div>
           </article>
         </div>
+        <article class="card" id="card-next">
+          <h2 data-i18n="next_actions">Qué hacer ahora</h2>
+          <ul id="dash-actions" class="action-list">
+            <li class="muted" data-i18n="loading">Cargando…</li>
+          </ul>
+        </article>
         <p class="hint" data-i18n="dash_hint">
           Los vaults (watch-only + hardware) y la wallet de LND son mundos separados.
         </p>
@@ -78,6 +88,10 @@
           Solo observación (watch-only). Sincroniza con bitcoind. Firma el PSBT fuera del nodo.
         </p>
         <p id="network-banner" class="network-banner hidden"></p>
+        <label class="check show-archived">
+          <input type="checkbox" id="toggle-archived" />
+          <span data-i18n="show_archived">Mostrar archivados</span>
+        </label>
         <div id="wallet-list" class="stack"></div>
 
         <article id="create-xpub-panel" class="card hidden">
@@ -160,51 +174,91 @@
         </article>
       </section>
 
-      <section id="view-send" class="view hidden">
-        <h1 data-i18n="send_title">Enviar (PSBT + Ledger)</h1>
-        <p class="muted" data-i18n="send_intro">
-          1) Genere el PSBT → 2) Fírmelo fuera → 3) Pegue el firmado → broadcast.
-        </p>
+      <section id="view-vault-detail" class="view hidden">
+        <div class="row between">
+          <div class="row" style="gap:0.75rem">
+            <button type="button" id="btn-vault-back" class="btn ghost" data-i18n="back_vaults">← Vaults</button>
+            <h1 id="vault-detail-title" style="margin:0">Vault</h1>
+          </div>
+          <div class="row" id="vault-detail-actions">
+            <span class="badge badge-cold" data-i18n="badge_cold">cold / watch-only</span>
+            <button type="button" id="btn-vault-sync" class="btn primary" data-i18n="sync">Sync</button>
+            <button type="button" id="btn-vault-recv" class="btn ghost" data-i18n="new_addr">Nueva addr</button>
+            <button type="button" id="btn-vault-send" class="btn ghost" data-i18n="send_from_vault">Enviar</button>
+          </div>
+        </div>
+        <p id="vault-detail-sync" class="sync-status"></p>
         <div class="grid two">
           <article class="card">
-            <h2 data-i18n="create_psbt">Crear PSBT</h2>
-            <form id="form-create-psbt">
-              <label>
-                <span data-i18n="vault">Vault</span>
-                <select name="wallet_id" id="psbt-wallet-select" required></select>
-              </label>
+            <h2 data-i18n="balance">Balance</h2>
+            <p id="vault-detail-balance" class="wallet-balance">—</p>
+            <p id="vault-detail-meta" class="muted"></p>
+            <p id="vault-detail-notes" class="muted"></p>
+          </article>
+          <article class="card" id="vault-recv-card">
+            <h2 data-i18n="receive">Recibir</h2>
+            <p class="hint" data-i18n="receive_hint">Watch-only: genera dirección de recepción. Firma nunca en el nodo.</p>
+            <div id="vault-recv-empty" class="muted" data-i18n="receive_empty">Pulse «Nueva addr» para generar una dirección.</div>
+            <div id="vault-recv-box" class="recv-box hidden">
+              <div class="recv-qr-wrap">
+                <img id="vault-recv-qr" alt="QR" width="180" height="180" />
+              </div>
+              <div class="recv-addr-col">
+                <p id="vault-recv-addr" class="mono addr-line"></p>
+                <div class="row">
+                  <button type="button" id="btn-copy-addr" class="btn primary" data-i18n="copy_addr">Copiar dirección</button>
+                  <span id="vault-copy-ok" class="ok hidden" data-i18n="copied">Copiado</span>
+                </div>
+              </div>
+            </div>
+          </article>
+        </div>
+        <div class="grid two" id="vault-send-grid">
+          <article class="card" id="vault-send-card">
+            <h2 data-i18n="send_in_vault">Enviar desde este vault</h2>
+            <p class="hint" data-i18n="send_cold_hint">
+              Vault frío / watch-only. ui_btc arma el PSBT; la firma sale del nodo.
+            </p>
+            <p id="vault-send-state" class="chip">—</p>
+            <form id="form-vault-psbt">
               <label>
                 <span data-i18n="dest_addr">Dirección destino</span>
                 <input name="address" required spellcheck="false" />
               </label>
-              <label>
-                <span data-i18n="amount_sats">Monto (sats)</span>
-                <input name="amount_sats" type="number" min="1" required />
-              </label>
-              <label>
-                <span data-i18n="fee_rate">Fee rate (sat/vB, opcional)</span>
-                <input name="fee_rate_sat_vb" type="number" min="1" step="0.1" placeholder="auto" />
-              </label>
-              <p id="create-psbt-error" class="error" hidden></p>
-              <p id="create-psbt-info" class="ok" hidden></p>
+              <div class="grid two tight">
+                <label>
+                  <span data-i18n="amount_sats">Monto (sats)</span>
+                  <input name="amount_sats" type="number" min="1" required />
+                </label>
+                <label>
+                  <span data-i18n="fee_rate">Fee rate (sat/vB, opcional)</span>
+                  <input name="fee_rate_sat_vb" type="number" min="1" step="0.1" placeholder="auto" />
+                </label>
+              </div>
+              <p id="vault-psbt-error" class="error" hidden></p>
               <button type="submit" class="btn primary" data-i18n="generate_psbt">Generar PSBT</button>
             </form>
+            <div id="vault-psbt-preview" class="preview-box hidden"></div>
             <label class="mt">
               <span data-i18n="psbt_out">PSBT base64</span>
-              <textarea id="psbt-out" rows="6" readonly></textarea>
+              <textarea id="vault-psbt-out" rows="4" readonly></textarea>
             </label>
-            <button type="button" id="btn-download-psbt" class="btn ghost" disabled data-i18n="download_psbt">Descargar .psbt</button>
+            <div class="row">
+              <button type="button" id="btn-vault-dl-psbt" class="btn ghost" disabled data-i18n="download_psbt">Descargar .psbt</button>
+              <button type="button" id="btn-vault-copy-psbt" class="btn ghost" disabled data-i18n="copy_psbt">Copiar base64</button>
+              <span id="vault-psbt-copied" class="ok hidden" data-i18n="copied">Copiado</span>
+            </div>
           </article>
-          <article class="card">
+          <article class="card" id="vault-finalize-card">
             <h2 data-i18n="finalize_title">Finalizar + broadcast</h2>
-            <form id="form-finalize-psbt">
-              <label>
-                <span data-i18n="vault">Vault</span>
-                <select name="wallet_id" id="finalize-wallet-select" required></select>
-              </label>
+            <form id="form-vault-finalize">
               <label>
                 <span data-i18n="signed_psbt">PSBT firmado o tx hex</span>
-                <textarea name="psbt_base64" rows="8" required data-i18n-placeholder="signed_psbt_ph"></textarea>
+                <textarea id="vault-signed-psbt" name="psbt_base64" rows="6" required data-i18n-placeholder="signed_psbt_ph"></textarea>
+              </label>
+              <label class="dropzone" id="vault-psbt-drop">
+                <input type="file" id="vault-psbt-file" accept=".psbt,.hex,.txt,application/octet-stream" hidden />
+                <span data-i18n="drop_psbt">Soltar archivo o elegir…</span>
               </label>
               <p class="hint" data-i18n="signed_psbt_hint">
                 Acepta PSBT base64 (cHNidP…) o la transacción firmada en hex que exporta Electrum.
@@ -213,12 +267,46 @@
                 <input name="broadcast" type="checkbox" checked />
                 <span data-i18n="broadcast_check">Broadcast vía bitcoind</span>
               </label>
-              <p id="finalize-psbt-error" class="error" hidden></p>
-              <p id="finalize-psbt-info" class="ok" hidden></p>
+              <p id="vault-finalize-error" class="error" hidden></p>
+              <p id="vault-finalize-info" class="ok" hidden></p>
+              <div id="vault-txid-box" class="txid-box hidden"></div>
               <button type="submit" class="btn primary" data-i18n="finalize">Finalizar</button>
             </form>
           </article>
         </div>
+        <article class="card" id="vault-admin-card">
+          <h2 data-i18n="manage_vault">Administrar</h2>
+          <form id="form-vault-admin" class="grid two tight">
+            <label>
+              <span data-i18n="rename">Renombrar</span>
+              <input name="name" id="vault-admin-name" required />
+            </label>
+            <label>
+              <span data-i18n="notes">Notas</span>
+              <input name="notes" id="vault-admin-notes" />
+            </label>
+            <div class="row" style="grid-column:1/-1">
+              <button type="submit" class="btn primary" data-i18n="save">Guardar</button>
+              <button type="button" id="btn-vault-archive" class="btn ghost" data-i18n="archive">Archivar</button>
+              <button type="button" id="btn-vault-export" class="btn ghost" data-i18n="export_meta">Exportar metadatos</button>
+              <span id="vault-admin-ok" class="ok hidden"></span>
+            </div>
+          </form>
+          <p id="vault-admin-error" class="error" hidden></p>
+        </article>
+        <article class="card">
+          <h2 data-i18n="utxo_list">UTXOs</h2>
+          <div id="vault-utxo-table" class="table-wrap">
+            <p class="muted" data-i18n="loading">Cargando…</p>
+          </div>
+        </article>
+        <article class="card">
+          <h2 data-i18n="tx_history">Historial on-chain</h2>
+          <div id="vault-tx-table" class="table-wrap">
+            <p class="muted" data-i18n="loading">Cargando…</p>
+          </div>
+        </article>
+        <p id="vault-detail-error" class="error" hidden></p>
       </section>
 
       <section id="view-lightning" class="view hidden">
@@ -273,29 +361,263 @@
           </div>
         </article>
 
-        <div id="lnd-ops" class="grid two">
-          <article class="card">
-            <h2 data-i18n="status">Estado</h2>
-            <pre class="status-block" id="ln-status" data-i18n="loading">Cargando…</pre>
-            <button type="button" id="btn-refresh-ln" class="btn ghost" data-i18n="refresh">Actualizar</button>
+        <div id="lnd-ops">
+          <div class="grid two">
+            <article class="card">
+              <h2 data-i18n="status">Estado</h2>
+              <div id="ln-status" class="stat-grid" data-i18n="loading">Cargando…</div>
+              <button type="button" id="btn-refresh-ln" class="btn ghost" data-i18n="refresh">Actualizar</button>
+            </article>
+            <article class="card">
+              <h2 data-i18n="ln_balances">Balances LND</h2>
+              <div id="ln-balances" class="stat-grid" data-i18n="loading">Cargando…</div>
+            </article>
+          </div>
+
+          <div class="grid two">
+            <article class="card">
+              <h2 data-i18n="ln_onchain">On-chain LND <span class="badge badge-hot" data-i18n="badge_hot">hot / operativa</span></h2>
+              <p class="hint" data-i18n="ln_onchain_hint">Caja chica del nodo. Capital de trabajo, no la reserva familiar.</p>
+              <p id="ln-limits" class="muted"></p>
+              <form id="form-lnd-send">
+                <label>
+                  <span data-i18n="dest_addr">Dirección destino</span>
+                  <input name="address" required spellcheck="false" />
+                </label>
+                <div class="grid two tight">
+                  <label>
+                    <span data-i18n="amount_sats">Monto (sats)</span>
+                    <input name="amount_sats" type="number" min="1" required />
+                  </label>
+                  <label>
+                    <span data-i18n="fee_sat_vb">Fee (sat/vB)</span>
+                    <input name="sat_per_vbyte" type="number" min="1" placeholder="auto" />
+                  </label>
+                </div>
+                <p id="lnd-send-error" class="error" hidden></p>
+                <p id="lnd-send-info" class="ok" hidden></p>
+                <div id="lnd-send-txid" class="txid-box hidden"></div>
+                <button type="submit" class="btn primary" data-i18n="ln_send">Enviar on-chain</button>
+              </form>
+              <hr class="sep" />
+              <button type="button" id="btn-lnd-address" class="btn ghost" data-i18n="ln_new_addr">Nueva addr on-chain LND</button>
+              <div id="lnd-recv-box" class="recv-box hidden mt">
+                <div class="recv-qr-wrap">
+                  <img id="lnd-recv-qr" alt="QR" width="140" height="140" />
+                </div>
+                <div class="recv-addr-col">
+                  <p id="lnd-address-out" class="mono addr-line"></p>
+                  <button type="button" id="btn-copy-lnd-addr" class="btn ghost" data-i18n="copy_addr">Copiar dirección</button>
+                </div>
+              </div>
+            </article>
+            <article class="card">
+              <h2 data-i18n="ln_history">Historial on-chain LND</h2>
+              <div id="ln-tx-table" class="table-wrap">
+                <p class="muted" data-i18n="loading">Cargando…</p>
+              </div>
+            </article>
+          </div>
+
+          <article class="card" id="lnd-fund-card">
+            <h2 data-i18n="fund_lnd">Fondear LND desde un vault</h2>
+            <p class="hint" data-i18n="fund_lnd_hint">
+              Wizard vault → LND: genera addr caliente, arma PSBT en el vault frío, firma fuera, broadcast.
+            </p>
+            <div class="grid two tight">
+              <label>
+                <span data-i18n="fund_pick_vault">Vault de origen (cold)</span>
+                <select id="fund-vault-select"></select>
+              </label>
+              <div class="row" style="align-items:flex-end">
+                <button type="button" id="btn-fund-addr" class="btn ghost" data-i18n="fund_gen_addr">Generar addr LND</button>
+              </div>
+            </div>
+            <p id="fund-addr" class="mono addr-line hidden"></p>
+            <form id="form-fund-psbt">
+              <div class="grid two tight">
+                <label>
+                  <span data-i18n="amount_sats">Monto (sats)</span>
+                  <input name="amount_sats" type="number" min="1" required />
+                </label>
+                <label>
+                  <span data-i18n="fee_rate">Fee rate (sat/vB, opcional)</span>
+                  <input name="fee_rate_sat_vb" type="number" min="1" step="0.1" placeholder="auto" />
+                </label>
+              </div>
+              <p id="fund-error" class="error" hidden></p>
+              <button type="submit" class="btn primary" data-i18n="generate_psbt">Generar PSBT</button>
+            </form>
+            <div id="fund-preview" class="preview-box hidden"></div>
+            <p class="muted" id="fund-sign-hint" hidden data-i18n="fund_step_sign">Firme el PSBT fuera y péguelo abajo.</p>
+            <div class="row mt">
+              <button type="button" id="btn-fund-dl" class="btn ghost" disabled data-i18n="download_psbt">Descargar .psbt</button>
+              <button type="button" id="btn-fund-copy" class="btn ghost" disabled data-i18n="copy_psbt">Copiar base64</button>
+            </div>
+            <form id="form-fund-finalize" class="mt">
+              <label>
+                <span data-i18n="signed_psbt">PSBT firmado o tx hex</span>
+                <textarea id="fund-signed" name="psbt_base64" rows="4" data-i18n-placeholder="signed_psbt_ph"></textarea>
+              </label>
+              <label class="dropzone" id="fund-drop">
+                <input type="file" id="fund-file" accept=".psbt,.hex,.txt,application/octet-stream" hidden />
+                <span data-i18n="drop_psbt">Soltar archivo o elegir…</span>
+              </label>
+              <p id="fund-fin-error" class="error" hidden></p>
+              <p id="fund-fin-info" class="ok" hidden></p>
+              <div id="fund-txid" class="txid-box hidden"></div>
+              <button type="submit" class="btn primary" data-i18n="finalize">Finalizar</button>
+            </form>
           </article>
+
+          <div class="grid two">
+            <article class="card">
+              <h2 data-i18n="invoice_title">Cobrar (invoice)</h2>
+              <p class="hint" data-i18n="invoice_hint">Invoice Lightning. Muestre el QR o copie el bolt11.</p>
+              <form id="form-ln-invoice">
+                <div class="grid two tight">
+                  <label>
+                    <span data-i18n="amount_sats">Monto (sats)</span>
+                    <input name="amount_sats" type="number" min="1" required />
+                  </label>
+                  <label>
+                    <span data-i18n="invoice_expiry">Expiry (segundos)</span>
+                    <input name="expiry_secs" type="number" min="60" value="3600" />
+                  </label>
+                </div>
+                <label>
+                  <span data-i18n="invoice_memo">Memo</span>
+                  <input name="memo" />
+                </label>
+                <p id="invoice-error" class="error" hidden></p>
+                <button type="submit" class="btn primary" data-i18n="invoice_create">Crear invoice</button>
+              </form>
+              <div id="invoice-live" class="hidden mt">
+                <p id="invoice-state" class="chip"></p>
+                <div class="recv-box">
+                  <div class="recv-qr-wrap">
+                    <img id="invoice-qr" alt="QR invoice" width="180" height="180" />
+                  </div>
+                  <div class="recv-addr-col">
+                    <p id="invoice-bolt11" class="mono addr-line"></p>
+                    <button type="button" id="btn-copy-bolt11" class="btn primary" data-i18n="copy_bolt11">Copiar bolt11</button>
+                  </div>
+                </div>
+              </div>
+              <h3 class="subhead" data-i18n="invoice_list">Invoices recientes</h3>
+              <div id="invoice-list" class="stack"></div>
+            </article>
+            <article class="card">
+              <h2 data-i18n="pay_title">Pagar invoice</h2>
+              <p class="hint" data-i18n="pay_hint">Pegue un bolt11. Se muestra destino, monto y fee máx. antes de pagar.</p>
+              <form id="form-ln-pay">
+                <label>
+                  <span data-i18n="pay_bolt11">Invoice (bolt11)</span>
+                  <textarea name="pay_req" id="pay-req-input" rows="4" required></textarea>
+                </label>
+                <label>
+                  <span data-i18n="pay_fee_limit">Fee máx. (sats, opcional)</span>
+                  <input name="fee_limit_sats" type="number" min="0" placeholder="auto" />
+                </label>
+                <div class="row">
+                  <button type="button" id="btn-decode-pay" class="btn ghost" data-i18n="pay_decode">Decodificar</button>
+                  <button type="submit" class="btn primary" data-i18n="pay_submit">Pagar</button>
+                </div>
+                <p id="pay-error" class="error" hidden></p>
+                <p id="pay-info" class="ok" hidden></p>
+              </form>
+              <div id="pay-decoded" class="preview-box hidden"></div>
+            </article>
+          </div>
+
           <article class="card">
-            <h2 data-i18n="ln_balances">Balances LND</h2>
-            <pre class="status-block" id="ln-balances" data-i18n="loading">Cargando…</pre>
-            <button type="button" id="btn-lnd-address" class="btn primary" data-i18n="ln_new_addr">Nueva addr on-chain LND</button>
-            <p id="lnd-address-out" class="mono"></p>
+            <h2 data-i18n="ln_pay_history">Historial Lightning</h2>
+            <p class="hint" data-i18n="ln_pay_history_hint">Pagos enviados y recibidos (LND hot).</p>
+            <div id="ln-pay-table" class="table-wrap">
+              <p class="muted" data-i18n="loading">Cargando…</p>
+            </div>
+          </article>
+
+          <article id="lnd-channels-card" class="card">
+            <h2><span data-i18n="channels">Canales</span> <span class="badge badge-hot" data-i18n="badge_hot">hot / operativa</span></h2>
+            <p class="hint" data-i18n="ch_hint">
+              Canales de LND (hot). Se necesita un peer y saldo on-chain. Tras abrir, espere confirmaciones antes de pagar o cobrar.
+            </p>
+            <ul id="ln-health" class="action-list"></ul>
+            <div class="grid two">
+              <form id="form-ln-peer">
+                <h3 class="subhead" data-i18n="ch_connect">Conectar peer</h3>
+                <label>
+                  <span data-i18n="ch_peer_addr">Peer (pubkey@host)</span>
+                  <input name="peer" required spellcheck="false" placeholder="02ab…@127.0.0.1:9735" />
+                </label>
+                <p id="ln-peer-error" class="error" hidden></p>
+                <p id="ln-peer-info" class="ok" hidden></p>
+                <button type="submit" class="btn ghost" data-i18n="ch_connect_btn">Conectar</button>
+              </form>
+              <form id="form-ln-open">
+                <h3 class="subhead" data-i18n="ch_open">Abrir canal</h3>
+                <label>
+                  <span data-i18n="ch_peer_addr">Peer (pubkey@host)</span>
+                  <input name="peer" required spellcheck="false" placeholder="02ab…@127.0.0.1:9735" />
+                </label>
+                <div class="grid two tight">
+                  <label>
+                    <span data-i18n="ch_capacity">Capacidad (sats)</span>
+                    <input name="local_sats" type="number" min="20000" required />
+                  </label>
+                  <label>
+                    <span data-i18n="ch_push">Push al remoto (sats)</span>
+                    <input name="push_sats" type="number" min="0" value="0" />
+                  </label>
+                </div>
+                <div class="grid two tight">
+                  <label>
+                    <span data-i18n="fee_sat_vb">Fee (sat/vB)</span>
+                    <input name="sat_per_vbyte" type="number" min="1" placeholder="auto" />
+                  </label>
+                  <label class="check" style="margin-top:1.4rem">
+                    <input name="private" type="checkbox" />
+                    <span data-i18n="ch_private_opt">Canal privado</span>
+                  </label>
+                </div>
+                <p id="ln-open-error" class="error" hidden></p>
+                <p id="ln-open-info" class="ok" hidden></p>
+                <div id="ln-open-txid" class="txid-box hidden"></div>
+                <button type="submit" class="btn primary" data-i18n="ch_open_btn">Abrir canal</button>
+              </form>
+            </div>
+            <h3 class="subhead" data-i18n="ch_pending">Pendientes</h3>
+            <div id="ln-pending" class="table-wrap">
+              <p class="muted" data-i18n="loading">Cargando…</p>
+            </div>
+            <h3 class="subhead" data-i18n="ch_open_list">Abiertos</h3>
+            <div id="ln-channels" class="table-wrap">
+              <p class="muted" data-i18n="loading">Cargando…</p>
+            </div>
+            <h3 class="subhead" data-i18n="ch_peers">Peers</h3>
+            <div id="ln-peers" class="table-wrap">
+              <p class="muted" data-i18n="loading">Cargando…</p>
+            </div>
           </article>
         </div>
-        <article id="lnd-channels-card" class="card">
-          <h2 data-i18n="channels">Canales</h2>
-          <pre class="status-block" id="ln-channels" data-i18n="loading">Cargando…</pre>
-        </article>
       </section>
     </main>
 
     <footer class="footer muted" data-i18n="footer">
       ui_btc · bitcoind + LND · sin Electrs · PSBT para Ledger
     </footer>
+  </div>
+
+  <div id="modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <h2 id="modal-title">Confirmar</h2>
+      <div id="modal-body" class="modal-body"></div>
+      <div class="row between">
+        <button type="button" id="modal-cancel" class="btn ghost" data-i18n="cancel">Cancelar</button>
+        <button type="button" id="modal-ok" class="btn primary" data-i18n="confirm">Confirmar</button>
+      </div>
+    </div>
   </div>
   <script type="module" src="/js/app.js"></script>
 </body>
