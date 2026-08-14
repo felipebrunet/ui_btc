@@ -129,15 +129,47 @@ pub fn canonicalize_descriptor(desc: &str) -> Result<String> {
     Ok(parsed.to_string())
 }
 
+/// Sparrow / BIP389: one line with `/<0;1>/*` means receive + change together.
+pub fn is_multipath_descriptor(desc: &str) -> bool {
+    split_multipath_body(desc.trim().split('#').next().unwrap_or(desc)).is_some()
+}
+
+/// Expand `/<0;1>/*` (or `<0;1;…>`) into receive (`/0/*`) + change (`/1/*`).
+/// Checksums are recomputed; the original `#…` is ignored.
+pub fn expand_multipath_descriptor(desc: &str) -> Result<(String, String)> {
+    let body = desc.trim().split('#').next().unwrap_or("").trim();
+    let (ext, int) = split_multipath_body(body)
+        .ok_or_else(|| anyhow!("not a multipath descriptor (expected /<0;1>/*)"))?;
+    Ok((
+        canonicalize_descriptor(&ext)?,
+        canonicalize_descriptor(&int)?,
+    ))
+}
+
+fn split_multipath_body(body: &str) -> Option<(String, String)> {
+    let start = body.find('<')?;
+    let end = body[start..].find('>')? + start;
+    let inner = &body[start + 1..end];
+    if !inner.contains(';') {
+        return None;
+    }
+    let mut parts = inner.split(';').map(str::trim);
+    let a = parts.next().filter(|s| !s.is_empty())?;
+    let b = parts.next().filter(|s| !s.is_empty())?;
+    let ext = format!("{}{}{}", &body[..start], a, &body[end + 1..]);
+    let int = format!("{}{}{}", &body[..start], b, &body[end + 1..]);
+    Some((ext, int))
+}
+
 /// Derive a change descriptor from a receive descriptor when possible.
 ///
-/// - Multipath (`/<0;1>/*`) → no separate change needed (returns None).
+/// - Multipath (`/<0;1>/*`) → split to `/1/*` (caller must also rewrite receive).
 /// - Receive path ending in `/0/*` → same with `/1/*`.
 /// - Otherwise → None (caller may use single-descriptor wallet).
 pub fn derive_change_descriptor(receive: &str) -> Option<String> {
     let s = receive.trim();
-    if s.contains("/<0;1>/*") || s.contains("/<0;1>") {
-        return None;
+    if let Some((_, change)) = split_multipath_body(s.split('#').next().unwrap_or(s)) {
+        return Some(change);
     }
     // Strip checksum for rewrite, then caller should canonicalize.
     let body = s.split('#').next().unwrap_or(s);
@@ -198,6 +230,21 @@ mod tests {
             derive_change_descriptor(r).as_deref(),
             Some("wpkh([aabbccdd/84h/1h/0h]xpubABC/1/*)")
         );
-        assert!(derive_change_descriptor("wpkh([aa/84h/0h/0h]xpub/<0;1>/*)").is_none());
+        let multi = derive_change_descriptor("wpkh([aa/84h/0h/0h]xpubABC/<0;1>/*)");
+        assert_eq!(
+            multi.as_deref(),
+            Some("wpkh([aa/84h/0h/0h]xpubABC/1/*)")
+        );
+    }
+
+    #[test]
+    fn sparrow_taproot_multipath() {
+        let raw = "tr([9cee1f87/86h/0h/0h]xpub6ChW4b9vaZmGrKp8ViVJf3fsocHs4XScrr1167dR1RrkXgwfWCQ3mXbBe8NPcip77iTSbyGgC4dpEvvaCRLwcNyz9atcCnVhEdDzvxDdhms/<0;1>/*)#5fz3ayfv";
+        assert!(is_multipath_descriptor(raw));
+        let (ext, int) = expand_multipath_descriptor(raw).expect("expand");
+        assert!(ext.contains("/0/*"), "{ext}");
+        assert!(int.contains("/1/*"), "{int}");
+        assert!(!ext.contains('<') && !int.contains('<'));
+        assert!(ext.contains('#') && int.contains('#'));
     }
 }

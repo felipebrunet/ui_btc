@@ -310,6 +310,90 @@ pub fn sync_wallet(
     Ok(snap)
 }
 
+const ELECTRUM_STOP_GAP: usize = 50;
+const ELECTRUM_BATCH: usize = 20;
+
+/// Script-based sync via Electrum (batched). The server sees vault scripts.
+pub fn sync_wallet_electrum(
+    data_dir: &Path,
+    wallet_id: &str,
+    descriptor: &str,
+    change_descriptor: Option<&str>,
+    network: Network,
+    electrum_url: &str,
+    chain: crate::network::ChainNetwork,
+) -> Result<VaultSnapshot> {
+    use crate::services::electrum::{connect, electrum_url_candidates};
+
+    let (mut wallet, mut conn) =
+        load_or_create_wallet(data_dir, wallet_id, descriptor, change_descriptor, network)?;
+
+    let tip = wallet.latest_checkpoint();
+    let urls = electrum_url_candidates(electrum_url, chain);
+    info!(
+        wallet_id,
+        tip_height = tip.height(),
+        electrum_url,
+        mirrors = urls.len(),
+        "starting BDK electrum sync"
+    );
+
+    // Reuse already-known txs so later servers/syncs do not refetch them.
+    let known_txs: Vec<_> = wallet.tx_graph().full_txs().map(|tx| tx.tx).collect();
+
+    let mut last_err: Option<anyhow::Error> = None;
+    for url in &urls {
+        let client = match connect(url) {
+            Ok(c) => c,
+            Err(e) => {
+                warn!(wallet_id, electrum_url = %url, error = %e, "electrum connect failed");
+                last_err = Some(e);
+                continue;
+            }
+        };
+        client.populate_tx_cache(known_txs.iter().cloned());
+
+        let scan: Result<bdk_wallet::Update, _> = if tip.height() == 0 {
+            let request = wallet.start_full_scan();
+            client
+                .full_scan(request, ELECTRUM_STOP_GAP, ELECTRUM_BATCH, true)
+                .map(Into::into)
+                .map_err(|e| anyhow::anyhow!("electrum full_scan at {url}: {e}"))
+        } else {
+            let request = wallet.start_sync_with_revealed_spks();
+            client
+                .sync(request, ELECTRUM_BATCH, true)
+                .map(Into::into)
+                .map_err(|e| anyhow::anyhow!("electrum sync at {url}: {e}"))
+        };
+        match scan {
+            Ok(update) => {
+                wallet.apply_update(update).context("apply electrum update")?;
+                last_err = None;
+                info!(wallet_id, electrum_url = %url, "electrum scan ok");
+                break;
+            }
+            Err(e) => {
+                warn!(wallet_id, electrum_url = %url, error = %e, "electrum scan failed, trying next");
+                last_err = Some(e);
+            }
+        }
+    }
+    if let Some(e) = last_err {
+        return Err(e).context("all Electrum servers failed");
+    }
+
+    wallet.persist(&mut conn)?;
+    let snap = snapshot_from_wallet(&wallet);
+    info!(
+        wallet_id,
+        tip_height = snap.tip_height,
+        balance = snap.balance_sats,
+        "BDK electrum sync done"
+    );
+    Ok(snap)
+}
+
 #[derive(Debug, Clone)]
 pub struct BuiltPsbt {
     pub psbt_base64: String,

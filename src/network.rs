@@ -137,6 +137,33 @@ impl ChainNetwork {
     pub fn default_lnd_tls_cert_path(self) -> PathBuf {
         home_dir().join(".lnd").join("tls.cert")
     }
+
+    /// Public Electrum SSL URL. None on regtest.
+    pub fn default_electrum_url(self) -> Option<&'static str> {
+        match self {
+            Self::Mainnet => Some("ssl://mempool.space:50002"),
+            Self::Testnet3 => Some("ssl://mempool.space:60002"),
+            Self::Testnet4 => Some("ssl://mempool.space:40002"),
+            Self::Signet => Some("ssl://mempool.space:60602"),
+            Self::Regtest => None,
+        }
+    }
+
+    /// Extra Electrum servers to try after the primary fails.
+    pub fn electrum_fallbacks(self) -> &'static [&'static str] {
+        match self {
+            Self::Mainnet => &[
+                "ssl://electrum.blockstream.info:50002",
+                "ssl://fulcrum.sethforprivacy.com:50002",
+                "ssl://electrum.emzy.de:50002",
+                "ssl://fortress.qtornado.com:443",
+            ],
+            Self::Testnet3 => &["ssl://electrum.blockstream.info:60002"],
+            Self::Testnet4 => &[],
+            Self::Signet => &[],
+            Self::Regtest => &[],
+        }
+    }
 }
 
 fn home_dir() -> PathBuf {

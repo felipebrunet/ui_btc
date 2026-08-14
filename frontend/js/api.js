@@ -44,7 +44,7 @@ export const api = {
   logout: () => request("/auth/logout", { method: "POST" }),
   me: () => request("/auth/me"),
   nodeStatus: () => request("/node/status"),
-  /** @returns {{ configured_network, configured_network_name, bitcoind_rpc, lnd_rest, bitcoin, lightning }} */
+  /** @returns {{ configured_network, configured_network_name, chain_source, chain_endpoint, bitcoind_rpc, lnd_rest, lnd_bitcoin_backend, bitcoin, lightning }} */
   listWallets: (includeArchived = false) =>
     request(`/wallets${includeArchived ? "?include_archived=true" : ""}`),
   createWallet: (body) => request("/wallets", { method: "POST", body }),

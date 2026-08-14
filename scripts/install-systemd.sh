@@ -108,6 +108,39 @@ NETWORKS=(
   "regtest|--regtest|38447|18443|regtest|regtest"
 )
 
+write_light_toml() {
+  local dest="$ETC_DIR/mainnet-light.toml"
+  local lnd_mac="$RUN_HOME/.lnd/data/chain/bitcoin/mainnet/admin.macaroon"
+  as_root tee "$dest" >/dev/null <<EOF
+# Light profile: vault Electrum + LND Neutrino (no bitcoind).
+# Start LND with bitcoin.node=neutrino (see contrib/lnd-mainnet-neutrino.conf).
+# If LND lives under btc_clients, edit macaroon_path and tls_cert_path.
+
+[server]
+bind = "127.0.0.1"
+port = 38448
+data_dir = "${STATE_DIR}/mainnet-light"
+
+[auth]
+username = "admin"
+password_hash = "${HASH}"
+
+[chain]
+network = "mainnet"
+source = "electrum"
+
+[lnd]
+rest_host = "https://127.0.0.1:8080"
+macaroon_path = "${lnd_mac}"
+tls_cert_path = "${RUN_HOME}/.lnd/tls.cert"
+insecure_tls = false
+bitcoin_backend = "neutrino"
+EOF
+  as_root chmod 640 "$dest"
+  as_root chown "root:${RUN_USER}" "$dest"
+  as_root install -d -m 0750 -o "$RUN_USER" -g "$RUN_USER" "${STATE_DIR}/mainnet-light"
+}
+
 write_toml() {
   local name="$1" port="$2" rpc="$3" cookie_rel="$4" lnd_chain="$5"
   local cookie lnd_mac
@@ -136,6 +169,11 @@ network = "${name}"
 url = "http://127.0.0.1:${rpc}"
 cookie_path = "${cookie}"
 
+# Light vault (no local bitcoind): uncomment and set source = "electrum"
+# [chain]
+# source = "electrum"
+# electrum_url = "ssl://mempool.space:50002"
+
 [lnd]
 rest_host = "https://127.0.0.1:8080"
 macaroon_path = "${lnd_mac}"
@@ -161,7 +199,8 @@ User=${RUN_USER}
 Group=${RUN_USER}
 Environment=HOME=${RUN_HOME}
 Environment=UI_BTC_FRONTEND=${FRONTEND_DIR}
-ExecStart=${BIN} --config ${ETC_DIR}/%i.toml --network %i
+# Network and chain source come from the toml (%i may be mainnet-light).
+ExecStart=${BIN} --config ${ETC_DIR}/%i.toml
 Restart=on-failure
 RestartSec=3
 NoNewPrivileges=true
@@ -171,6 +210,9 @@ PrivateTmp=true
 [Install]
 WantedBy=multi-user.target
 EOF
+
+echo "Writing $ETC_DIR/mainnet-light.toml  (ui :38448  Electrum + LND Neutrino)"
+write_light_toml
 
 for spec in "${NETWORKS[@]}"; do
   IFS='|' read -r name flag port rpc cookie_rel lnd_chain <<<"$spec"
@@ -182,16 +224,18 @@ as_root systemctl daemon-reload
 
 echo
 echo "Installed. Units exist but are stopped and disabled:"
+echo "  systemctl start ui_btc@mainnet-light  # Electrum + Neutrino LND already up"
+echo "  systemctl enable ui_btc@mainnet-light"
 for spec in "${NETWORKS[@]}"; do
   IFS='|' read -r name _ <<<"$spec"
   echo "  systemctl start ui_btc@${name}     # when bitcoind+LND for ${name} are up"
   echo "  systemctl enable ui_btc@${name}    # start on boot (optional)"
 done
 echo
-echo "Login: user admin / the password you typed (same on every network)."
-echo "UI binds 127.0.0.1 (edit bind in ${ETC_DIR}/<net>.toml for Tailscale/LAN)."
-echo "LND REST is :8080 on all files (stock lnd). Only one LND network at a time."
-echo "bitcoind cookies: ${RUN_HOME}/.bitcoin/[<net>/].cookie"
-echo "LND macaroons:    ${RUN_HOME}/.lnd/data/chain/bitcoin/<chain>/admin.macaroon"
+echo "Login: user admin / the password you typed (same on every instance)."
+echo "UI binds 127.0.0.1 (edit bind in ${ETC_DIR}/<name>.toml for Tailscale/LAN)."
+echo "LND REST is :8080 (one LND at a time)."
+echo "Light macaroon default: ${RUN_HOME}/.lnd/data/chain/bitcoin/mainnet/admin.macaroon"
+echo "Core cookies:           ${RUN_HOME}/.bitcoin/[<net>/].cookie"
 echo
 echo "This script does not install or start bitcoind/lnd."

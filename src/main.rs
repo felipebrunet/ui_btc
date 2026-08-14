@@ -2,7 +2,7 @@
 //!
 //! - Watch-only vaults (descriptors / PSBT; sign with Ledger offline)
 //! - Domestic Lightning via LND (separate hot wallet, aezeed)
-//! - No Electrs. No private keys on the node.
+//! - Vaults sync via bitcoind RPC or Electrum. No private keys on the node.
 
 mod auth;
 mod cli;
@@ -60,8 +60,10 @@ async fn run_server(cli: crate::config::CliOverrides) -> anyhow::Result<()> {
     tracing::info!(
         network = config.chain.as_str(),
         network_name = config.chain.display_name(),
-        bitcoind = %config.bitcoind_rpc_url(),
+        chain_source = config.chain_source.as_str(),
+        chain_endpoint = %config.chain_endpoint(),
         lnd = %config.lnd_rest_host(),
+        lnd_bitcoin_backend = ?config.lnd_bitcoin_backend(),
         cookie = ?config.bitcoind.cookie_path,
         macaroon = %config.lnd_macaroon_path().display(),
         "effective endpoints (localhost defaults unless overridden)"
@@ -69,6 +71,12 @@ async fn run_server(cli: crate::config::CliOverrides) -> anyhow::Result<()> {
 
     let store = Store::open(config.db_path())?;
     let state = AppState::new(config.clone(), store);
+    {
+        let warmup = state.clone();
+        tokio::spawn(async move {
+            let _ = warmup.chain.status().await;
+        });
+    }
 
     let frontend_dir = frontend_dir();
     tracing::info!(path = %frontend_dir.display(), "serving frontend");

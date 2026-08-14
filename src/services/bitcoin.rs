@@ -17,7 +17,7 @@ pub struct BitcoinService {
     client: Arc<tokio::sync::Mutex<Option<Client>>>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct BitcoinStatus {
     pub connected: bool,
     pub network: String,
@@ -40,6 +40,7 @@ impl BitcoinService {
         }
     }
 
+    #[allow(dead_code)]
     pub fn chain(&self) -> ChainNetwork {
         self.chain
     }
@@ -80,6 +81,7 @@ impl BitcoinService {
         Client::new(&self.rpc_url(), self.auth()?).context("create bitcoind RPC client")
     }
 
+    #[allow(dead_code)]
     pub fn bdk_network(&self) -> bitcoin::Network {
         self.chain.bdk_network()
     }

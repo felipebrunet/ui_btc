@@ -7,6 +7,30 @@ use serde::Deserialize;
 
 use crate::network::ChainNetwork;
 
+/// Where vaults sync and broadcast on-chain data.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChainSource {
+    Bitcoind,
+    Electrum,
+}
+
+impl ChainSource {
+    pub fn parse(s: &str) -> Result<Self> {
+        match s.trim().to_lowercase().as_str() {
+            "bitcoind" | "rpc" | "core" => Ok(Self::Bitcoind),
+            "electrum" | "esplora" => Ok(Self::Electrum),
+            other => bail!("unknown chain source '{other}' (use bitcoind|electrum)"),
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Bitcoind => "bitcoind",
+            Self::Electrum => "electrum",
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Config {
     pub server: ServerConfig,
@@ -15,6 +39,10 @@ pub struct Config {
     pub lnd: LndConfig,
     /// Effective chain (from CLI flag or config).
     pub chain: ChainNetwork,
+    /// Vault chain backend (bitcoind RPC or Electrum).
+    pub chain_source: ChainSource,
+    /// Resolved Electrum URL (`ssl://host:port`) when `chain_source` is Electrum.
+    pub electrum_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -74,6 +102,10 @@ pub struct LndConfig {
     /// Optional domestic cap for LND on-chain sends per UTC day (sats).
     #[serde(default)]
     pub max_daily_sats: Option<u64>,
+    /// Informational only — LND reads `bitcoin.node` from its own lnd.conf.
+    /// Values: neutrino | bitcoind | btcd. Shown on the dashboard.
+    #[serde(default)]
+    pub bitcoin_backend: Option<String>,
 }
 
 /// Optional overrides from CLI (ports/paths). Empty = use network defaults.
@@ -97,6 +129,10 @@ pub struct CliOverrides {
     pub lnd_macaroon: Option<PathBuf>,
     pub lnd_tls_cert: Option<PathBuf>,
     pub lnd_insecure_tls: Option<bool>,
+    /// Informational: LND's own bitcoin backend (neutrino | bitcoind | btcd).
+    pub lnd_bitcoin_backend: Option<String>,
+    pub chain_source: Option<ChainSource>,
+    pub electrum_url: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -108,6 +144,22 @@ struct FileConfig {
     bitcoind: Option<BitcoindConfig>,
     #[serde(default)]
     lnd: Option<LndConfig>,
+    #[serde(default)]
+    chain: Option<ChainFileConfig>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct ChainFileConfig {
+    #[serde(default)]
+    source: Option<String>,
+    #[serde(default)]
+    electrum_url: Option<String>,
+    /// Accepted as an alias for electrum_url (older light configs).
+    #[serde(default)]
+    esplora_url: Option<String>,
+    /// Same labels as bitcoind.network (mainnet, regtest, …). Used when [bitcoind] is omitted.
+    #[serde(default)]
+    network: Option<String>,
 }
 
 impl Config {
@@ -132,6 +184,7 @@ impl Config {
                 .bitcoind
                 .as_ref()
                 .and_then(|b| b.network.as_deref())
+                .or_else(|| f.chain.as_ref().and_then(|c| c.network.as_deref()))
                 .unwrap_or("regtest");
             ChainNetwork::parse(label)?
         } else {
@@ -223,7 +276,33 @@ impl Config {
                 .unwrap_or_else(|| file_lnd.as_ref().map(|l| l.insecure_tls).unwrap_or(false)),
             max_send_sats: file_lnd.as_ref().and_then(|l| l.max_send_sats),
             max_daily_sats: file_lnd.as_ref().and_then(|l| l.max_daily_sats),
+            bitcoin_backend: cli.lnd_bitcoin_backend.clone().or_else(|| {
+                file_lnd
+                    .as_ref()
+                    .and_then(|l| l.bitcoin_backend.clone())
+            }),
         };
+
+        let file_chain = file.as_ref().and_then(|f| f.chain.clone());
+        let chain_source = if let Some(s) = cli.chain_source {
+            s
+        } else if let Some(ref label) = file_chain.as_ref().and_then(|c| c.source.clone()) {
+            ChainSource::parse(label)?
+        } else {
+            ChainSource::Bitcoind
+        };
+
+        let electrum_url = cli
+            .electrum_url
+            .clone()
+            .or_else(|| {
+                file_chain.as_ref().and_then(|c| {
+                    c.electrum_url
+                        .clone()
+                        .or_else(|| c.esplora_url.clone())
+                })
+            })
+            .or_else(|| chain.default_electrum_url().map(str::to_string));
 
         let cfg = Config {
             server,
@@ -234,6 +313,8 @@ impl Config {
             bitcoind,
             lnd,
             chain,
+            chain_source,
+            electrum_url,
         };
         cfg.validate()?;
         Ok(cfg)
@@ -251,14 +332,36 @@ impl Config {
                  (ui_btc hash-password 'secret')"
             );
         }
-        let has_cookie = self
-            .bitcoind
-            .cookie_path
-            .as_ref()
-            .is_some_and(|p| !p.as_os_str().is_empty());
-        let has_userpass = self.bitcoind.user.is_some() && self.bitcoind.password.is_some();
-        if !has_cookie && !has_userpass {
-            bail!("bitcoind: need cookie_path or user+password");
+        match self.chain_source {
+            ChainSource::Bitcoind => {
+                let has_cookie = self
+                    .bitcoind
+                    .cookie_path
+                    .as_ref()
+                    .is_some_and(|p| !p.as_os_str().is_empty());
+                let has_userpass = self.bitcoind.user.is_some() && self.bitcoind.password.is_some();
+                if !has_cookie && !has_userpass {
+                    bail!("bitcoind: need cookie_path or user+password");
+                }
+            }
+            ChainSource::Electrum => {
+                let url = self.electrum_url.as_deref().unwrap_or("").trim();
+                if url.is_empty() {
+                    bail!(
+                        "electrum: set [chain] electrum_url or --electrum-url \
+                         (no public Electrum default on {})",
+                        self.chain.as_str()
+                    );
+                }
+            }
+        }
+        if let Some(ref backend) = self.lnd.bitcoin_backend {
+            match backend.trim().to_lowercase().as_str() {
+                "neutrino" | "bitcoind" | "btcd" => {}
+                other => bail!(
+                    "lnd.bitcoin_backend '{other}' (use neutrino|bitcoind|btcd)"
+                ),
+            }
         }
         Ok(())
     }
@@ -297,6 +400,18 @@ impl Config {
             .tls_cert_path
             .clone()
             .unwrap_or_else(|| self.chain.default_lnd_tls_cert_path())
+    }
+
+    /// Endpoint the vault actually uses (bitcoind RPC or Electrum URL).
+    pub fn chain_endpoint(&self) -> String {
+        match self.chain_source {
+            ChainSource::Bitcoind => self.bitcoind_rpc_url(),
+            ChainSource::Electrum => self.electrum_url.clone().unwrap_or_default(),
+        }
+    }
+
+    pub fn lnd_bitcoin_backend(&self) -> Option<&str> {
+        self.lnd.bitcoin_backend.as_deref()
     }
 }
 

@@ -6,6 +6,8 @@ const $$ = (sel) => [...document.querySelectorAll(sel)];
 
 let currentRoute = "dashboard";
 let walletsCache = [];
+/** @type {object|null} last /node/status — paint dashboard instantly on tab switch */
+let nodeStatusCache = null;
 let vaultPsbtBase64 = "";
 let fundPsbtBase64 = "";
 let createMode = null; // 'xpub' | 'manual' | null
@@ -668,24 +670,24 @@ function hostPort(url) {
   }
 }
 
-async function loadDashboard() {
+function paintDashboard(s, wallets) {
   const cEl = $("#dash-connection");
   const bEl = $("#dash-bitcoin");
   const lEl = $("#dash-lnd");
   const aEl = $("#dash-actions");
-  if (cEl) cEl.textContent = t("loading");
-  if (bEl) bEl.textContent = t("loading");
-  if (lEl) lEl.textContent = t("loading");
-  if (aEl) aEl.innerHTML = `<li class="muted">${escapeHtml(t("loading"))}</li>`;
-  try {
-    const [s, wallets] = await Promise.all([
-      api.nodeStatus(),
-      api.listWallets(true).catch(() => []),
-    ]);
+  if (!s) return;
     const b = s.bitcoin || {};
     const ln = s.lightning || {};
-    const btcEp = hostPort(s.bitcoind_rpc);
+    const src = (s.chain_source || "bitcoind").toLowerCase();
+    const srcLabel =
+      src === "electrum" || src === "esplora"
+        ? t("dash_chain_electrum") || t("dash_chain_esplora")
+        : t("dash_chain_bitcoind");
+    const btcEp = hostPort(s.chain_endpoint || s.bitcoind_rpc);
     const lndEp = hostPort(s.lnd_rest);
+    const lndBackend = s.lnd_bitcoin_backend || "";
+    const titleEl = $("#dash-bitcoin-title");
+    if (titleEl) titleEl.textContent = srcLabel;
     let lnHealth = t("dash_health_down");
     let lnHealthCls = "error";
     if (ln.needs_init) {
@@ -703,10 +705,10 @@ async function loadDashboard() {
         stat(t("network_badge"), s.configured_network_name || s.configured_network || "?") +
         stat("id", s.configured_network || "—", "mono") +
         stat(t("dash_listen"), s.listen || "—", "mono") +
-        stat(t("dash_rpc"), btcEp, "mono") +
+        stat(t("dash_rpc"), `${srcLabel} · ${btcEp}`, "mono") +
         stat(t("dash_lnd_rest"), lndEp, "mono") +
         stat(
-          "bitcoind",
+          srcLabel,
           b.connected ? t("dash_health_ok") : t("dash_health_down"),
           b.connected ? "ok" : "error",
         ) +
@@ -717,7 +719,7 @@ async function loadDashboard() {
         stat("status", b.connected ? t("dash_health_ok") : t("dash_health_down"), b.connected ? "ok" : "error") +
         stat(t("dash_rpc"), btcEp, "mono") +
         stat(t("height"), b.blocks ?? "—", "mono") +
-        stat(t("peers"), b.peers ?? "—", "mono") +
+        (src === "bitcoind" ? stat(t("peers"), b.peers ?? "—", "mono") : "") +
         (b.error ? stat("error", b.error, "error") : "");
     }
     if (lEl) {
@@ -734,6 +736,7 @@ async function loadDashboard() {
       lEl.innerHTML =
         stat("status", st, cls) +
         stat(t("dash_lnd_rest"), lndEp, "mono") +
+        (lndBackend ? stat(t("dash_lnd_backend"), lndBackend, "mono") : "") +
         stat("alias", ln.alias || "—") +
         stat(t("channels"), ln.num_active_channels ?? "—", "mono") +
         stat(
@@ -746,7 +749,9 @@ async function loadDashboard() {
     if (aEl) {
       const actions = [];
       if (!b.connected) {
-        actions.push(`<li>${escapeHtml(t("action_btc_down"))}</li>`);
+        actions.push(
+          `<li>${escapeHtml(src === "electrum" || src === "esplora" ? t("action_electrum_down") || t("action_esplora_down") : t("action_btc_down"))}</li>`,
+        );
       }
       if (ln.needs_init) {
         actions.push(
@@ -781,21 +786,45 @@ async function loadDashboard() {
         a.addEventListener("click", () => navigate(a.dataset.go));
       });
     }
+}
+
+async function loadDashboard() {
+  const cEl = $("#dash-connection");
+  const bEl = $("#dash-bitcoin");
+  const lEl = $("#dash-lnd");
+  const aEl = $("#dash-actions");
+  if (nodeStatusCache) {
+    paintDashboard(nodeStatusCache, walletsCache);
+  } else {
+    if (cEl) cEl.textContent = t("loading");
+    if (bEl) bEl.textContent = t("loading");
+    if (lEl) lEl.textContent = t("loading");
+    if (aEl) aEl.innerHTML = `<li class="muted">${escapeHtml(t("loading"))}</li>`;
+  }
+  try {
+    const [s, wallets] = await Promise.all([
+      api.nodeStatus(),
+      api.listWallets(true).catch(() => []),
+    ]);
+    nodeStatusCache = s;
+    walletsCache = wallets || walletsCache;
+    paintDashboard(s, walletsCache);
   } catch (e) {
+    if (nodeStatusCache) return;
     if (bEl) bEl.textContent = String(e);
     if (lEl) lEl.textContent = String(e);
   }
 }
 
-async function refreshNetworkBanner() {
+function paintNetworkBanner(s) {
   const el = $("#network-banner");
-  if (!el) return;
-  try {
-    const s = await api.nodeStatus();
+  if (!el || !s) return;
     const name = s.configured_network_name || s.configured_network || "?";
     const id = s.configured_network || "";
-    const btc = s.bitcoind_rpc || "";
-    const live = s.bitcoin?.connected ? `bitcoind ✓` : `bitcoind ✗`;
+    const src = (s.chain_source || "bitcoind").toLowerCase();
+    const srcLabel = src === "electrum" || src === "esplora" ? "Electrum" : "bitcoind";
+    const btc = s.chain_endpoint || s.bitcoind_rpc || "";
+    const live = s.bitcoin?.connected ? `${srcLabel} ✓` : `${srcLabel} ✗`;
     el.innerHTML = `
       <span>${escapeHtml(t("network_badge"))}:</span>
       <span class="net-name">${escapeHtml(name)}</span>
@@ -804,8 +833,18 @@ async function refreshNetworkBanner() {
       <span class="muted" style="flex-basis:100%;font-size:0.8rem">${escapeHtml(t("network_offline_hint"))}</span>
     `;
     el.classList.remove("hidden");
+}
+
+async function refreshNetworkBanner() {
+  const el = $("#network-banner");
+  if (!el) return;
+  if (nodeStatusCache) paintNetworkBanner(nodeStatusCache);
+  try {
+    const s = await api.nodeStatus();
+    nodeStatusCache = s;
+    paintNetworkBanner(s);
   } catch {
-    el.classList.add("hidden");
+    if (!nodeStatusCache) el.classList.add("hidden");
   }
 }
 

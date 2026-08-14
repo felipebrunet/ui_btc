@@ -1,146 +1,204 @@
 # ui_btc
 
-UI local estilo **Voyager** para un nodo doméstico: **bitcoind** + **LND** + vaults on-chain **watch-only** (PSBT / Ledger).
+Local **Voyager-style** UI: on-chain **watch-only** vaults (PSBT / Ledger) plus **LND** (hot Lightning working capital). One Rust binary serves the API and the frontend.
 
-Un solo binario Rust sirve la API y el frontend (HTML / CSS / JS vanilla).
+Two ways to run it. Vault keys **never** enter the server.
 
-## Qué es / qué no es
+| Profile | Vault | LND | Disk / RAM (measured) | Use when |
+|---------|--------|-----|----------------------|----------|
+| **Light** | Electrum | Neutrino | ~300 MB / ~410 MB | mainnet on a PC or Pi 4 **2 GB+** (not a Pi Zero) |
+| **Core** | bitcoind RPC | bitcoind | whatever your node needs | regtest, or mainnet if you already run Core |
 
-| Sí | No |
-|----|-----|
-| Vaults watch-only por **descriptor** (single-sig, 2-of-2, 2-of-3) | Keys privadas en el servidor |
-| Flujo **PSBT** (exportar → firmar en Ledger/Sparrow → importar → broadcast) | Electrs / Electrum server |
-| Lightning doméstico vía **LND** (wallet operativa **separada**) | Mezclar fondos del vault con LND |
-| LAN + **Tailscale** | Exposición a Internet pública |
-| Seed LND = **aezeed** (documentado) | Tratar LND como vault familiar BIP39 |
+## What it is / is not
 
-## Arquitectura
+| Yes | No |
+|-----|-----|
+| Watch-only vaults by **descriptor** (single-sig, 2-of-2, 2-of-3) | Vault private keys on the server |
+| **PSBT** flow (Sparrow / Ledger → broadcast) | Local Electrs |
+| Lightning via **LND** (**separate** wallet, aezeed) | Mixing vault funds with LND |
+| LAN + **Tailscale** | Exposing the port to the public internet |
+| Light: no multi-week IBD | Full-node validation like Umbrel+Core |
+| Sparrow `/<0;1>/*` is split automatically | Kyoto / compact filters on the vault (V2) |
+
+Light Electrum **sees vault scripts**. Neutrino is not a full node. Self-custody yes; chain validation no.
+
+## Architecture
 
 ```
-[Navegador LAN/Tailscale]
+[Browser on LAN/Tailscale]
         │
         ▼
 [ ui_btc  (Axum + static UI) ]
-   ├── Auth (sesión cookie + Argon2)
-   ├── Vaults metadata (SQLite) → BDK + bitcoind  ✓
-   ├── PSBT create/finalize     → BDK + broadcast  ✓
-   ├── Node status              → bitcoind RPC     ✓
-   └── Lightning                → LND REST         ✓
-        │              │
-        ▼              ▼
-     bitcoind         LND (hot)
+   ├── Auth (cookie + Argon2)
+   ├── Vaults (SQLite + BDK)  →  bitcoind  or  Electrum
+   ├── PSBT + broadcast       →  same backend
+   └── Lightning              →  LND REST
+                                    │
+                    bitcoind   or   Neutrino (lnd.conf)
 ```
 
-## Requisitos
+## Requirements
 
-- Rust 1.85+
-- `bitcoind` y `LND` en la misma máquina (o alcanzables)
-- `curl` en el PATH (cliente REST de LND en esta fase)
-- Navegador moderno
+- Rust 1.85+ (for `cargo run` / build)
+- `curl` (LND REST client)
+- **Light:** LND only (Neutrino) + public Electrum. No bitcoind.
+- **Core:** bitcoind + LND on the same network (`btc_clients` regtest, or your Core)
+- Modern browser
+- Light hardware: a PC or **Raspberry Pi 4/5 with ≥ 2 GB**. A Zero (512 MB) will not fit.
 
-## Configuración
+---
+
+## Light profile — mainnet without a full node
+
+Vault → Electrum (ssl://mempool.space:50002, with other public servers as fallback).  
+LND → Neutrino (its own `lnd.conf`; ui_btc does not start it).
+
+### 1. LND Neutrino
+
+With the sibling `btc_clients` repo (official binaries, its own datadir):
 
 ```bash
-cp config.example.toml config.toml
-cargo run -- hash-password 'tu-secreto'
-# pegar el hash en auth.password_hash
-
-# editar rutas de cookie bitcoind y macaroon/tls de LND
+cd ~/projects/btc_clients
+./stop-all.sh                          # if regtest was running
+./start-lnd-mainnet-neutrino.sh        # data/lnd-mainnet  log: logs/lnd-mainnet.log
 ```
 
-## Ejecutar (caso personal / Voyager)
+Or by hand, using `contrib/lnd-mainnet-neutrino.conf` (LND **0.21+**, `fee.url` not `neutrino.feeurl`):
 
 ```bash
-# Red + auth en una línea (localhost, puertos y cookies por defecto)
-cargo run -- --regtest --password 'tu-secreto'
+lnd --lnddir=/var/lib/lnd-mainnet --configfile=/path/to/contrib/lnd-mainnet-neutrino.conf
+```
 
-cargo run -- --testnet4 --password 'tu-secreto'
+Use a **different** datadir from regtest. First run: `NON_EXISTING` → create the wallet in the UI.
+
+Status:
+
+```bash
+lncli --network=mainnet --lnddir=~/projects/btc_clients/data/lnd-mainnet state
+# or: source ~/projects/btc_clients/env.sh && lnclim state
+```
+
+### 2. ui_btc
+
+```bash
+cd ~/projects/ui_btc
+./scripts/run-mainnet-light.sh 'your-secret'
+```
+
+Equivalent to:
+
+```bash
+cargo run -- --mainnet --electrum --lnd-neutrino --password 'your-secret' \
+  --lnd-macaroon ~/projects/btc_clients/data/lnd-mainnet/data/chain/bitcoin/mainnet/admin.macaroon \
+  --lnd-tls-cert ~/projects/btc_clients/data/lnd-mainnet/tls.cert
+```
+
+`--electrum-url ssl://electrum.blockstream.info:50002` to pick a specific server.  
+`--lnd-neutrino` only **labels** the dashboard; Neutrino is enabled in `lnd.conf`.
+
+UI: `http://127.0.0.1:38443` (or the LAN IP if `bind = 0.0.0.0`).
+
+The macaroon appears **after** the LND wallet is created. Until then the unlocker REST endpoint still works.
+
+---
+
+## Core profile — regtest (dev) or your bitcoind
+
+### Regtest with `btc_clients`
+
+```bash
+cd ~/projects/btc_clients
+./start-regtest.sh          # bitcoind + LND (bitcoin.node=bitcoind)
+# source ./env.sh && lncli state
+
+cd ~/projects/ui_btc
+./scripts/run-regtest.sh 'your-secret'
+# or: cargo run -- --regtest --password 'your-secret'
+```
+
+If `config.toml` has `btc_clients` cookie/macaroon paths, those are used. Otherwise defaults are `~/.bitcoin/regtest` and `~/.lnd`.
+
+### Mainnet / testnet / signet with Core
+
+```bash
 cargo run -- --mainnet --password-hash '$argon2id$...'
+cargo run -- --testnet4 --password '…'
+cargo run -- --signet --password '…'
 ```
 
-Flags de red (elige uno):
-
-| Flag | bitcoind RPC | cookie por defecto |
-|------|--------------|--------------------|
+| Flag | bitcoind RPC | cookie |
+|------|--------------|--------|
 | `--mainnet` | `127.0.0.1:8332` | `~/.bitcoin/.cookie` |
 | `--testnet3` / `--testnet` | `:18332` | `~/.bitcoin/testnet3/.cookie` |
 | `--testnet4` | `:48332` | `~/.bitcoin/testnet4/.cookie` |
 | `--signet` | `:38332` | `~/.bitcoin/signet/.cookie` |
 | `--regtest` | `:18443` | `~/.bitcoin/regtest/.cookie` |
 
-LND por defecto: REST `https://127.0.0.1:8080`, macaroon  
-`~/.lnd/data/chain/bitcoin/<red>/admin.macaroon`, cert `~/.lnd/tls.cert`.
+Default LND REST: `https://127.0.0.1:8080`, macaroon `~/.lnd/data/chain/bitcoin/<network>/admin.macaroon`.
 
-Overrides opcionales: `--bitcoind-rpc-port`, `--lnd-rest-port`, `--bitcoind-cookie`, etc.  
-`ui_btc --help` lista todo.
+Light on testnet/signet: `--testnet4 --electrum` (public Electrum exists). **Not on regtest** — there is no public server.
 
-También puedes usar `config.toml` (ver `config.example.toml`); el flag de red manda sobre el default del archivo.
+`ui_btc --help` lists overrides (`--bitcoind-cookie`, `--lnd-macaroon`, …).
+
+---
+
+## Configuration
 
 ```bash
-# http://<host>:38443
+cp config.example.toml config.toml
+cargo run -- hash-password 'your-secret'
+# paste into auth.password_hash
 ```
 
-## systemd (opcional)
+CLI network flags override the file default. Ready-made profiles:
 
-Un binario, un unit por red. El script clona (si hace falta), compila, pide **una** contraseña de UI, escribe `/etc/ui_btc/<red>.toml` con rutas estándar de bitcoind (`~/.bitcoin/…`) y LND (`~/.lnd/…`) y deja los servicios **sin arrancar ni habilitar**.
+- `contrib/config-mainnet-light.toml` — Electrum + Neutrino LND (`btc_clients`)
+- `contrib/config-regtest.toml` — bitcoind + LND from `btc_clients`
+- `contrib/lnd-mainnet-neutrino.conf` — start LND without Core
+
+## systemd (optional)
 
 ```bash
 ./scripts/install-systemd.sh
-sudo systemctl start ui_btc@regtest   # cuando bitcoind+LND de esa red estén arriba
 ```
 
-Instancias: `mainnet` `:38443`, `testnet3` `:38444`, `testnet4` `:38445`, `signet` `:38446`, `regtest` `:38447`. LND REST por defecto `:8080` en todas (un LND a la vez). Bind `127.0.0.1` (editar el toml para Tailscale/LAN).
+Units are **not** started or enabled. Instances:
 
-**Qué instala** (no todo queda en `/etc/ui_btc`):
+| Unit | Port | Profile |
+|------|------|---------|
+| `ui_btc@mainnet-light` | 38448 | Electrum + Neutrino LND |
+| `ui_btc@mainnet` | 38443 | bitcoind + LND |
+| `ui_btc@testnet3` | 38444 | bitcoind |
+| `ui_btc@testnet4` | 38445 | bitcoind |
+| `ui_btc@signet` | 38446 | bitcoind |
+| `ui_btc@regtest` | 38447 | bitcoind |
 
-| Qué | Dónde |
-|-----|--------|
-| Config por red | `/etc/ui_btc/<red>.toml` |
-| Unit | `/etc/systemd/system/ui_btc@.service` |
-| Binario | `/usr/local/bin/ui_btc` |
-| Frontend | `/usr/local/share/ui_btc/frontend` |
-| Datos (SQLite, vaults BDK) | `/var/lib/ui_btc/<red>/` |
-| Clone / build | `~/src/ui_btc` si el script clona |
+```bash
+sudo systemctl start ui_btc@mainnet-light   # Neutrino LND already up
+sudo systemctl start ui_btc@regtest         # regtest bitcoind+LND already up
+```
 
-**Dependencias del script:** `git`, `sudo`, `cargo` (Rust) y un toolchain C (`build-essential` / `gcc`) para compilar. Sin Rust, el script falla al buscar `cargo`. En runtime, Lightning usa `curl` (si falta, bitcoind sigue; LND no). El script **no** instala bitcoind ni LND.
+If LND lives under `btc_clients` instead of `~/.lnd`, edit `macaroon_path` / `tls_cert_path` in `/etc/ui_btc/mainnet-light.toml`.
 
-**bitcoind / LND apagados o sin sync:** ui_btc **arranca igual**. La UI responde; el Panel muestra el endpoint y que el servicio está offline, locked o desfasado. Cuando bitcoind y LND suban, recargue el Panel: **no hace falta reiniciar** ui_btc. Solo hace falta `systemctl restart ui_btc@…` si cambia el toml (red, puertos, cookie, macaroon).
+Generated bind is `127.0.0.1`. Change to `0.0.0.0` or a Tailscale IP for LAN.
 
-## Estado del desarrollo
+ui_btc **starts even if LND/bitcoind are down**. Reload the dashboard when they come up. `systemctl restart` only if the toml changed.
 
-**Hecho:**
+## Ledger / Sparrow
 
-- Servidor Axum + auth; ES/EN; tema oscuro / claro
-- Panel: red, bind, RPC/REST, salud bitcoind/LND, “qué hacer ahora”
-- Vaults watch-only (BDK): xpub o descriptor, sync, receive+QR, UTXOs/historial (10 + página, columna de bloque)
-- Envío **en la ficha** (PSBT preview, descargar/copiar, subir `.psbt`/hex, finalize + txid). Sin pestaña global “Enviar”
-- Admin de vault: renombrar, notas, archivar, export metadatos (sin seeds)
-- LND: init/unlock, on-chain send + historial, wizard vault→LND
-- Lightning: invoice + QR + poll, decode/pay (`/v2/router/send`), historial in/out
-- Canales: conectar peer, abrir, pending, close / force-close, salud
-- `scripts/install-systemd.sh` (units por red, no se arrancan solos)
+1. Create a vault: paste a Sparrow descriptor (Taproot `tr(…/<0;1>/*)` is split into receive `/0/*` + change `/1/*`).
+2. Sync. Build a PSBT on the vault card.
+3. Sign in Sparrow / Ledger. Paste or upload. Broadcast.
 
-**Siguiente (opcional):**
+Sparrow **all** = account **0**. Account 1 is another xpub → another vault. SegWit `wpkh` (BIP84) is another vault; do not mix it with Taproot.
 
-- Multisig asistido (varios xpubs)
-- Auto-unlock LND (password en env/keyring, nunca en git)
-- Acelerar sync mainnet (filtros BIP158) si se usa fuera de regtest
+## Security
 
-## Ledger
+- Do not expose the port outside LAN/Tailscale
+- Argon2id password
+- Cookie `HttpOnly` + `SameSite=Strict`
+- Vault ≠ LND
 
-No hay integración WebUSB obligatoria. Flujo soportado:
+## License
 
-1. Generar PSBT en la UI  
-2. Firmar con Ledger (Sparrow, Ledger Live compatible, etc.)  
-3. Pegar/subir PSBT firmado en ui_btc → broadcast  
-
-## Seguridad (doméstica)
-
-- No exponer el puerto fuera de LAN/Tailscale  
-- Password Argon2id en config  
-- Cookie `HttpOnly` + `SameSite=Strict`  
-- Vault ≠ LND en la UI y en la cabeza del operador  
-
-## Licencia
-
-MIT (uso personal / familiar).
+MIT (personal / household use).

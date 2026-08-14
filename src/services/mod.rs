@@ -1,6 +1,8 @@
 pub mod bdk_vault;
 pub mod bitcoin;
+pub mod chain;
 pub mod descriptors;
+pub mod electrum;
 pub mod lightning;
 pub mod netcheck;
 pub mod store;

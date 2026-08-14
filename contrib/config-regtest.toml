@@ -1,0 +1,26 @@
+# ui_btc — Core / regtest profile (local bitcoind + LND).
+#
+#   ~/projects/btc_clients/start-regtest.sh
+#   ui_btc --config contrib/config-regtest.toml --password 'secret'
+#   or: ./scripts/run-regtest.sh 'secret'
+
+[server]
+bind = "0.0.0.0"
+port = 38443
+data_dir = "./data"
+
+[auth]
+username = "admin"
+password_hash = "REPLACE_WITH_ARGON2_HASH"
+
+[bitcoind]
+network = "regtest"
+url = "http://127.0.0.1:18443"
+cookie_path = "/CHANGE_ME/projects/btc_clients/data/bitcoind/regtest/.cookie"
+
+[lnd]
+rest_host = "https://127.0.0.1:8080"
+macaroon_path = "/CHANGE_ME/projects/btc_clients/data/lnd/data/chain/bitcoin/regtest/admin.macaroon"
+tls_cert_path = "/CHANGE_ME/projects/btc_clients/data/lnd/tls.cert"
+insecure_tls = false
+bitcoin_backend = "bitcoind"

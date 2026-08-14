@@ -1,0 +1,29 @@
+# ui_btc — Light profile (mainnet, no bitcoind).
+# Vault: Electrum. LND: Neutrino (start LND with contrib/lnd-mainnet-neutrino.conf).
+#
+#   ~/projects/btc_clients/start-lnd-mainnet-neutrino.sh
+#   ui_btc --config contrib/config-mainnet-light.toml --password 'secret'
+#   or: ./scripts/run-mainnet-light.sh 'secret'
+#
+# Paths assume $HOME/projects/btc_clients. Edit if yours differs.
+
+[server]
+bind = "0.0.0.0"
+port = 38443
+data_dir = "./data"
+
+[auth]
+username = "admin"
+password_hash = "REPLACE_WITH_ARGON2_HASH"
+
+[chain]
+network = "mainnet"
+source = "electrum"
+# electrum_url = "ssl://electrum.blockstream.info:50002"
+
+[lnd]
+rest_host = "https://127.0.0.1:8080"
+macaroon_path = "/CHANGE_ME/projects/btc_clients/data/lnd-mainnet/data/chain/bitcoin/mainnet/admin.macaroon"
+tls_cert_path = "/CHANGE_ME/projects/btc_clients/data/lnd-mainnet/tls.cert"
+insecure_tls = false
+bitcoin_backend = "neutrino"

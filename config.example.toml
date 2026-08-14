@@ -1,8 +1,10 @@
-# Optional. With CLI flags you often only need auth, or even:
-#   cargo run -- --regtest --password 'secret'
+# Two profiles — copy a ready file or start from this skeleton:
+#   Light (no bitcoind):  contrib/config-mainnet-light.toml
+#   Core / regtest:       contrib/config-regtest.toml
 #
-# Network flags set localhost defaults for bitcoind + LND.
-# Explicit values below override those defaults when this file is loaded.
+# CLI flags override this file. Often enough:
+#   ./scripts/run-mainnet-light.sh 'secret'
+#   ./scripts/run-regtest.sh 'secret'
 
 [server]
 bind = "0.0.0.0"
@@ -11,20 +13,27 @@ data_dir = "./data"
 
 [auth]
 username = "admin"
-# Generate: cargo run -- hash-password 'your-secret'
+# cargo run -- hash-password 'your-secret'
 password_hash = "REPLACE_WITH_ARGON2_HASH"
 
-# Optional — omit to use CLI --regtest / --mainnet / etc. defaults
+# --- Core: vault + LND talk to local bitcoind (default if [chain] is omitted) ---
 # [bitcoind]
 # network = "regtest"          # mainnet | testnet3 | testnet4 | signet | regtest
 # url = "http://127.0.0.1:18443"
 # cookie_path = "/home/you/.bitcoin/regtest/.cookie"
+
+# --- Light: vault via Electrum (server sees your scripts). No public default on regtest. ---
+# [chain]
+# source = "electrum"          # bitcoind | electrum
+# electrum_url = "ssl://mempool.space:50002"
+# Extra public servers are tried automatically if the primary fails.
 
 # [lnd]
 # rest_host = "https://127.0.0.1:8080"
 # macaroon_path = "/home/you/.lnd/data/chain/bitcoin/regtest/admin.macaroon"
 # tls_cert_path = "/home/you/.lnd/tls.cert"
 # insecure_tls = false
-# Optional domestic safety (LND on-chain sendcoins)
+# Label only — Neutrino is bitcoin.node=neutrino in lnd.conf
+# bitcoin_backend = "neutrino"   # neutrino | bitcoind | btcd
 # max_send_sats = 2000000
 # max_daily_sats = 5000000

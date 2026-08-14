@@ -1,7 +1,6 @@
 //! Watch-only vaults via BDK (descriptors + PSBT). Private keys never enter this process.
 
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use chrono::Utc;
 use uuid::Uuid;
@@ -14,9 +13,10 @@ use crate::models::{
 };
 use crate::network::ChainNetwork;
 use crate::services::bdk_vault::{self, VaultSnapshot};
-use crate::services::bitcoin::BitcoinService;
+use crate::services::chain::ChainService;
 use crate::services::descriptors::{
-    build_singlesig_descriptors, canonicalize_descriptor, derive_change_descriptor, SingleSigScript,
+    build_singlesig_descriptors, canonicalize_descriptor, derive_change_descriptor,
+    expand_multipath_descriptor, is_multipath_descriptor, SingleSigScript,
 };
 use crate::services::netcheck::{
     check_descriptor_key_family, check_xpub_matches_chain, ensure_vault_network,
@@ -27,25 +27,25 @@ use crate::services::store::Store;
 #[derive(Clone)]
 pub struct WalletService {
     store: Store,
-    bitcoin: BitcoinService,
+    chain_svc: ChainService,
     data_dir: PathBuf,
 }
 
 impl WalletService {
-    pub fn new(store: Store, bitcoin: BitcoinService, data_dir: PathBuf) -> Self {
+    pub fn new(store: Store, chain_svc: ChainService, data_dir: PathBuf) -> Self {
         Self {
             store,
-            bitcoin,
+            chain_svc,
             data_dir,
         }
     }
 
     fn network(&self) -> bdk_wallet::bitcoin::Network {
-        self.bitcoin.bdk_network()
+        self.chain_svc.bdk_network()
     }
 
     fn chain(&self) -> ChainNetwork {
-        self.bitcoin.chain()
+        self.chain_svc.chain()
     }
 
     fn id_str(id: Uuid) -> String {
@@ -198,7 +198,7 @@ impl WalletService {
             }
         }
 
-        let chain_tip_height = match self.bitcoin.status().await {
+        let chain_tip_height = match self.chain_svc.status().await {
             s if s.connected => s.blocks,
             _ => None,
         };
@@ -221,6 +221,23 @@ impl WalletService {
         notes: Option<String>,
     ) -> AppResult<WalletRecord> {
         check_descriptor_key_family(&descriptor, self.chain())?;
+
+        // Sparrow exports BIP389 `/<0;1>/*`. BDK wants two single-path descriptors.
+        if is_multipath_descriptor(&descriptor) {
+            if change_descriptor
+                .as_deref()
+                .is_some_and(|c| !c.trim().is_empty())
+            {
+                return Err(AppError::bad_request(
+                    "This descriptor already includes receive and change (/<0;1>/*). Leave the change field empty.",
+                ));
+            }
+            let (ext, int) = expand_multipath_descriptor(&descriptor)
+                .map_err(|e| AppError::bad_request(format!("multipath descriptor: {e}")))?;
+            check_descriptor_key_family(&ext, self.chain())?;
+            check_descriptor_key_family(&int, self.chain())?;
+            return self.persist_new_vault(name, kind, ext, Some(int), notes);
+        }
 
         let descriptor = canonicalize_descriptor(&descriptor)
             .map_err(|e| AppError::bad_request(e.to_string()))?;
@@ -247,6 +264,17 @@ impl WalletService {
             }
         };
 
+        self.persist_new_vault(name, kind, descriptor, change_descriptor, notes)
+    }
+
+    fn persist_new_vault(
+        &self,
+        name: String,
+        kind: WalletKind,
+        descriptor: String,
+        change_descriptor: Option<String>,
+        notes: Option<String>,
+    ) -> AppResult<WalletRecord> {
         let rec = WalletRecord {
             id: Uuid::new_v4(),
             name,
@@ -362,31 +390,17 @@ impl WalletService {
     pub async fn sync(&self, id: Uuid) -> AppResult<WalletSummary> {
         let w = self.get(id)?;
         self.require_vault_net(&w)?;
-        let data_dir = self.data_dir.clone();
-        let wid = Self::id_str(id);
-        let desc = w.descriptor.clone();
-        let change = w.change_descriptor.clone();
-        let network = self.network();
-        let client = Arc::new(
-            self.bitcoin
-                .build_client()
-                .map_err(|e| AppError::Upstream(format!("bitcoind: {e}")))?,
-        );
-
-        let snap = tokio::task::spawn_blocking(move || {
-            bdk_vault::sync_wallet(
-                &data_dir,
-                &wid,
-                &desc,
-                change.as_deref(),
-                network,
-                client,
-                0,
+        let snap = self
+            .chain_svc
+            .sync_vault(
+                self.data_dir.clone(),
+                Self::id_str(id),
+                w.descriptor.clone(),
+                w.change_descriptor.clone(),
+                self.network(),
             )
-        })
-        .await
-        .map_err(|e| AppError::Internal(anyhow::anyhow!("sync join: {e}")))?
-        .map_err(|e| AppError::Upstream(format!("sync failed: {e}")))?;
+            .await
+            .map_err(|e| AppError::Upstream(format!("sync failed: {e:#}")))?;
 
         self.store
             .set_last_sync_height(id, snap.tip_height as u64)
@@ -495,7 +509,8 @@ impl WalletService {
         let chain_label = self.chain().as_str().to_string();
         let psbt_b64 = req.psbt_base64.clone();
         let broadcast = req.broadcast;
-        let bitcoin = self.bitcoin.clone();
+        let chain_svc = self.chain_svc.clone();
+        let source_label = self.chain_svc.kind().as_str().to_string();
 
         let (finalized, txid, raw_hex) = tokio::task::spawn_blocking(move || {
             bdk_vault::finalize_psbt(
@@ -530,15 +545,15 @@ impl WalletService {
             let hex = raw_hex
                 .clone()
                 .ok_or_else(|| AppError::Internal(anyhow::anyhow!("missing raw tx")))?;
-            match bitcoin.broadcast_raw_tx(hex).await {
+            match chain_svc.broadcast_raw_tx(hex).await {
                 Ok(tid) => {
                     broadcasted = true;
                     out_txid = Some(tid.clone());
-                    message = format!("Broadcast OK on {chain_label}: {tid}");
+                    message = format!("Broadcast OK on {chain_label} via {source_label}: {tid}");
                 }
                 Err(e) => {
                     message = format!(
-                        "Finalized on {chain_label} but broadcast failed (is bitcoind on that network?): {e}"
+                        "Finalized on {chain_label} but broadcast failed ({source_label}): {e}"
                     );
                 }
             }

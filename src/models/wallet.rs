@@ -135,7 +135,7 @@ pub struct TxInfo {
 pub struct VaultDetail {
     pub summary: WalletSummary,
     pub tip_height: Option<u32>,
-    /// bitcoind chain tip when reachable (for “al día” messaging).
+    /// Chain tip when the backend is reachable (for in-sync messaging).
     pub chain_tip_height: Option<u64>,
     pub utxos: Vec<UtxoInfo>,
     pub transactions: Vec<TxInfo>,

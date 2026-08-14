@@ -57,7 +57,7 @@
         </article>
         <div class="grid two">
           <article class="card" id="card-bitcoind">
-            <h2>bitcoind</h2>
+            <h2 id="dash-bitcoin-title">bitcoind</h2>
             <div id="dash-bitcoin" class="stat-grid" data-i18n="loading">Cargando…</div>
           </article>
           <article class="card" id="card-lnd">
@@ -85,7 +85,7 @@
           </div>
         </div>
         <p class="muted" data-i18n="wallets_intro">
-          Solo observación (watch-only). Sincroniza con bitcoind. Firma el PSBT fuera del nodo.
+          Solo observación (watch-only). Sincroniza con bitcoind o Electrum. Firma el PSBT fuera del nodo.
         </p>
         <p id="network-banner" class="network-banner hidden"></p>
         <label class="check show-archived">
@@ -134,7 +134,7 @@
         <article id="create-wallet-panel" class="card hidden">
           <h2 data-i18n="manual_title">Nuevo vault (descriptor)</h2>
           <p class="hint" data-i18n="manual_hint">
-            Una sola línea de recepción basta; el cambio se deduce si usa …/0/*.
+            Una sola línea alcanza. Sparrow suele exportar /<0;1>/* (receive+change): ui_btc lo parte solo. Si pegás …/0/*, el cambio …/1/* se deduce.
           </p>
           <form id="form-create-wallet">
             <label>
@@ -151,7 +151,7 @@
             </label>
             <label>
               <span data-i18n="descriptor">Descriptor de recepción</span>
-              <textarea name="descriptor" rows="3" required spellcheck="false" placeholder="tr([FPR/86h/0h/0h]xpub…/0/*)#checksum"></textarea>
+              <textarea name="descriptor" rows="3" required spellcheck="false" placeholder="tr([FPR/86h/0h/0h]xpub…/<0;1>/*)#checksum"></textarea>
             </label>
             <label class="check">
               <input type="checkbox" id="toggle-change-desc" />
@@ -265,7 +265,7 @@
               </p>
               <label class="check">
                 <input name="broadcast" type="checkbox" checked />
-                <span data-i18n="broadcast_check">Broadcast vía bitcoind</span>
+                <span data-i18n="broadcast_check">Broadcast a la red</span>
               </label>
               <p id="vault-finalize-error" class="error" hidden></p>
               <p id="vault-finalize-info" class="ok" hidden></p>
@@ -605,7 +605,7 @@
     </main>
 
     <footer class="footer muted" data-i18n="footer">
-      ui_btc · bitcoind + LND · sin Electrs · PSBT para Ledger
+      ui_btc · vault watch-only + LND · PSBT para Ledger
     </footer>
   </div>
 

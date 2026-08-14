@@ -3,7 +3,7 @@ name = "ui_btc"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.85"
-description = "Voyager-style local UI for bitcoind + LND: watch-only vaults (BDK/PSBT) and domestic Lightning"
+description = "Voyager-style local UI: watch-only vaults + LND (bitcoind or Electrum+Neutrino)"
 license = "MIT"
 publish = false
 
@@ -39,6 +39,7 @@ bitcoin = { version = "0.32", features = ["serde", "base64"] }
 bitcoincore-rpc = "0.19"
 bdk_wallet = { version = "3.1", features = ["std", "rusqlite"] }
 bdk_bitcoind_rpc = "0.22"
+bdk_electrum = "0.24"
 miniscript = "12"
 
 # Logging

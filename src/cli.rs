@@ -106,6 +106,19 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command> {
             "--lnd-insecure-tls" => {
                 cli.lnd_insecure_tls = Some(true);
             }
+            "--lnd-neutrino" => {
+                cli.lnd_bitcoin_backend = Some("neutrino".into());
+            }
+            "--electrum" | "--esplora" => {
+                cli.chain_source = Some(crate::config::ChainSource::Electrum);
+            }
+            "--chain-source" => {
+                let v = expect_val(&mut args, "--chain-source")?;
+                cli.chain_source = Some(crate::config::ChainSource::parse(&v)?);
+            }
+            "--electrum-url" | "--esplora-url" => {
+                cli.electrum_url = Some(expect_val(&mut args, "--electrum-url")?);
+            }
 
             other if other.starts_with('-') => {
                 bail!("unknown flag '{other}'. Try: ui_btc --help");
@@ -137,17 +150,19 @@ fn expect_val(
 pub fn print_help() {
     eprintln!(
         "\
-ui_btc — Voyager UI for bitcoind + LND (localhost defaults)
+ui_btc — Voyager UI: watch-only vaults + LND
 
 USAGE:
-  ui_btc --regtest --password 'secret'
+  ui_btc --mainnet --electrum --lnd-neutrino --password 'secret'  # Light (no bitcoind)
+  ui_btc --regtest --password 'secret'                            # Core / regtest
   ui_btc --testnet4 --password 'secret'
-  ui_btc --mainnet --password-hash '$argon2id$...'
   ui_btc hash-password 'secret'
   ui_btc --help
+  scripts/run-mainnet-light.sh 'secret'
+  scripts/run-regtest.sh 'secret'
 
-NETWORK (pick one; sets localhost ports + default cookie/macaroon paths):
-  --mainnet              bitcoind :8332   cookie ~/.bitcoin/.cookie
+NETWORK (pick one):
+  --mainnet              Light: add --electrum. Core: bitcoind :8332  ~/.bitcoin/.cookie
   --testnet3 | --testnet bitcoind :18332  ~/.bitcoin/testnet3/.cookie
   --testnet4             bitcoind :48332  ~/.bitcoin/testnet4/.cookie
   --signet               bitcoind :38332  ~/.bitcoin/signet/.cookie
@@ -167,8 +182,13 @@ OPTIONAL OVERRIDES:
   --data-dir PATH        default: ./data
   --bitcoind-rpc-port N  --bitcoind-rpc-url URL  --bitcoind-cookie PATH
   --bitcoind-user U      --bitcoind-password P
+  --electrum             Light vault: Electrum (no bitcoind). Tries several public servers
+  --electrum-url URL     override (default: ssl://mempool.space:50002 on mainnet)
+  --esplora              alias for --electrum
+  --chain-source NAME    bitcoind | electrum
   --lnd-rest-port N      --lnd-rest-host URL
   --lnd-macaroon PATH    --lnd-tls-cert PATH  --lnd-insecure-tls
+  --lnd-neutrino         label LND backend as neutrino (does not start LND)
 
 ENV:
   UI_BTC_CONFIG   UI_BTC_FRONTEND   RUST_LOG
