@@ -80,6 +80,32 @@ También puedes usar `config.toml` (ver `config.example.toml`); el flag de red m
 # http://<host>:38443
 ```
 
+## systemd (opcional)
+
+Un binario, un unit por red. El script clona (si hace falta), compila, pide **una** contraseña de UI, escribe `/etc/ui_btc/<red>.toml` con rutas estándar de bitcoind (`~/.bitcoin/…`) y LND (`~/.lnd/…`) y deja los servicios **sin arrancar ni habilitar**.
+
+```bash
+./scripts/install-systemd.sh
+sudo systemctl start ui_btc@regtest   # cuando bitcoind+LND de esa red estén arriba
+```
+
+Instancias: `mainnet` `:38443`, `testnet3` `:38444`, `testnet4` `:38445`, `signet` `:38446`, `regtest` `:38447`. LND REST por defecto `:8080` en todas (un LND a la vez). Bind `127.0.0.1` (editar el toml para Tailscale/LAN).
+
+**Qué instala** (no todo queda en `/etc/ui_btc`):
+
+| Qué | Dónde |
+|-----|--------|
+| Config por red | `/etc/ui_btc/<red>.toml` |
+| Unit | `/etc/systemd/system/ui_btc@.service` |
+| Binario | `/usr/local/bin/ui_btc` |
+| Frontend | `/usr/local/share/ui_btc/frontend` |
+| Datos (SQLite, vaults BDK) | `/var/lib/ui_btc/<red>/` |
+| Clone / build | `~/src/ui_btc` si el script clona |
+
+**Dependencias del script:** `git`, `sudo`, `cargo` (Rust) y un toolchain C (`build-essential` / `gcc`) para compilar. Sin Rust, el script falla al buscar `cargo`. En runtime, Lightning usa `curl` (si falta, bitcoind sigue; LND no). El script **no** instala bitcoind ni LND.
+
+**bitcoind / LND apagados o sin sync:** ui_btc **arranca igual**. La UI responde; el Panel muestra el endpoint y que el servicio está offline, locked o desfasado. Cuando bitcoind y LND suban, recargue el Panel: **no hace falta reiniciar** ui_btc. Solo hace falta `systemctl restart ui_btc@…` si cambia el toml (red, puertos, cookie, macaroon).
+
 ## Estado del desarrollo
 
 **Hecho:**
